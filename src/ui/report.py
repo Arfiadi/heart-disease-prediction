@@ -30,7 +30,7 @@ def generate_clinical_report_v2(
     """Generate a clean plain-text clinical screening report (zero raw Markdown)."""
     lines: list[str] = [
         "================================================================",
-        "RINGKASAN SKRINING RISIKO KARDIOVASKULAR PRIMER (CDSS v2.0)",
+        "RINGKASAN SKRINING RISIKO KARDIOVASKULAR PRIMER (CDSS)",
         "================================================================",
         f"ID Asesmen   : {result.assessment_id}",
         f"Waktu (UTC)  : {result.timestamp_utc}",

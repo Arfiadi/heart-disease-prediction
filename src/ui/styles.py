@@ -145,7 +145,7 @@ def render_system_banner(model_card: dict[str, Any] | None = None) -> None:
         f"""
         <div class="system-banner">
             <div>
-                <strong>🏥 Primary Care CVD CDSS v2.0</strong> • <em>HCP-Only • SATUSEHAT FHIR R4-Ready</em>
+                <strong>🏥 Primary Care CVD CDSS</strong> • <em>HCP-Only • SATUSEHAT FHIR R4-Ready</em>
             </div>
             <div>
                 <span class="badge-pill badge-info">PREVENT Oct 2026 + SCORE2-AP</span>

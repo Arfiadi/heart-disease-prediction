@@ -51,7 +51,7 @@ from src.ui import (  # noqa: E402
 )
 
 st.set_page_config(
-    page_title="Primary Care CVD CDSS v2.0",
+    page_title="Primary Care CVD CDSS",
     page_icon="🫀",
     layout="wide",
     initial_sidebar_state="expanded",
@@ -90,7 +90,7 @@ PRESETS: dict[str, dict[str, Any]] = {
         "physical_activity": "high",
         "acute_chest_pain_gt_15m": False,
     },
-    "2. DM + Hipertensi Tier 2 (HbA1c 9,2% — Erratum Okt 2026)": {
+    "2. DM + Hipertensi Tier 2 (HbA1c 9,2%)": {
         "mode": "Tier 2 (Lab-Enhanced)",
         "age_years": 50,
         "sex": "female",
@@ -168,7 +168,7 @@ def _primary_total_cvd_pct(result: AssessmentResult) -> tuple[str, float] | None
 
 def page_home() -> None:
     render_system_banner(MODEL_CARD)
-    st.title("🫀 Primary Care Cardiovascular Risk Stratification CDSS v2.0")
+    st.title("🫀 Primary Care Cardiovascular Risk Stratification CDSS")
     st.markdown(
         "Alat bantu keputusan klinis (**HCP-facing**) untuk **pencegahan primer kardiovaskular** "
         "pada dewasa asimtomatik usia **30–79 tahun** tanpa riwayat CVD di layanan primer Indonesia "
@@ -413,7 +413,7 @@ def _render_assessment_panels(patient: Tier1PatientInput | Tier2PatientInput, re
         st.download_button(
             "📄 Unduh Ringkasan Klinis (.txt Bersih)",
             data=generate_clinical_report_v2(patient, result),
-            file_name=f"cdss_v2_report_{result.assessment_id[:8]}.txt",
+            file_name=f"cdss_report_{result.assessment_id[:8]}.txt",
             mime="text/plain",
             use_container_width=True,
         )
@@ -548,7 +548,7 @@ def page_cockpit() -> None:
             uacr_val = float(l6.number_input("UACR (mg/g, 0 = tidak tersedia)", min_value=0.0, max_value=26000.0, value=float(preset.get("uacr_mg_g", 0.0))))
             statin_use = l7.checkbox("Mengonsumsi Statin", value=bool(preset.get("statin_use", False)))
 
-        submitted = st.form_submit_button("🔍 Jalankan Stratifikasi Risiko CDSS v2.0", type="primary", use_container_width=True)
+        submitted = st.form_submit_button("🔍 Jalankan Stratifikasi Risiko", type="primary", use_container_width=True)
 
     if submitted:
         try:
@@ -661,9 +661,9 @@ def page_architecture() -> None:
     layers = [
         ("Layer 0", "Eligibility, Acute Red-Flag Bypass & OOD Gate", "src/core/gates.py • src/core/ood.py — hard bypass SKA (Kepmenkes 876/2026), eksklusi WHO ICD-10 (2010), peringatan HTN berat tanpa silent clipping."),
         ("Layer 1A", "Deterministic Clinical Baselines (Total CVD 10-Th)", "src/baselines/ — AHA PREVENT (Oct 2026 erratum), ESC SCORE2-AP Very High-Risk (ID), WHO 2019 SEA, JAKVAS (Kusmana 2002), CKD-EPI 2021."),
-        ("Layer 1B", "Calibrated Competing-Risk ML (Fatal CVD Only)", "src/models/ — IPCW HistGradientBoosting monotonik (skops, nol pickle) pada NHANES 1999–2018 + NCHS 2019 LMF."),
+        ("Layer 1B", "Calibrated Competing-Risk ML (Fatal CVD Only)", "src/models/ — IPCW HistGradientBoosting monotonik (serialisasi skops) pada NHANES 1999–2018 + NCHS 2019 LMF."),
         ("Layer 2", "Exact What-If Simulator & Probability-Space SHAP", "src/baselines/router.py • src/ui/components.py — simulasi penurunan absolut & atribusi faktor pendorong."),
-        ("Layer 3–4", "Hybrid RAG + Gemini 3.8 Flash + SATUSEHAT FHIR R4 + AuditEvent", "src/rag/ • src/services/ — BM25+TF-IDF, header x-goog-api-key, Zero-PII (UU PDP Ps. 56), FHIR RiskAssessment (UTC+00, 1 ICD-10/Condition)."),
+        ("Layer 3–4", "Hybrid RAG + Gemini 3.8 Flash + SATUSEHAT FHIR R4 + AuditEvent", "src/rag/ • src/services/ — BM25 + pembobotan metadata pedoman, header x-goog-api-key, Zero-PII (UU PDP Ps. 56), FHIR RiskAssessment (UTC+00, 1 ICD-10/Condition)."),
     ]
     for badge, title, desc in layers:
         st.markdown(
@@ -693,7 +693,7 @@ def page_about() -> None:
     st.markdown(
         """
         Halo! Saya **Arfi Adi Nugroho**, mahasiswa Data Science dari Politeknik Elektronika Negeri Surabaya (PENS).
-        Versi **CDSS v2.0** ini merupakan rekonstruksi total dari prototipe v1 (UCI Cleveland 1988 yang telah diarsipkan di folder `legacy/`) menuju arsitektur pencegahan primer yang jujur secara semantik, patuh standar **TRIPOD+AI**, siap **SATUSEHAT HL7 FHIR R4**, dan berorientasi keselamatan pasien.
+        Sistem **Primary Care CVD CDSS** ini dirancang sebagai alat bantu keputusan klinis pencegahan primer yang transparan secara semantik, dievaluasi mengikuti standar **TRIPOD+AI**, siap interoperabilitas **SATUSEHAT HL7 FHIR R4**, dan berorientasi keselamatan pasien.
 
         ### 📬 Kontak & Portofolio
         - **LinkedIn**: [Arfi Adi Nugroho](https://www.linkedin.com/in/arfi-adi-nugroho-58b0a7263)
@@ -707,7 +707,7 @@ def page_about() -> None:
         st.json(DATASET_CARD)
 
 
-st.sidebar.title("🫀 CDSS v2.0")
+st.sidebar.title("🫀 Primary Care CDSS")
 PAGES = {
     "Ringkasan Eksekutif": page_home,
     "Cockpit Skrining (T₀)": page_cockpit,
