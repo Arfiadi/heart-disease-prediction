@@ -1,0 +1,804 @@
+{
+  "schema_version": "2.0",
+  "generated_at_utc": "2026-12-24T02:16:32.356204+00:00",
+  "outcome_type": "10y_fatal_cvd_mortality",
+  "outcome_label": "10-Year Fatal CVD Mortality Risk (NHANES + NCHS 2019 LMF \u2014 NOT Total CVD)",
+  "dataset_path": "data/processed/nhanes_cleanpp_1999_2018.parquet",
+  "dataset_sha256": "80bc5009fa8d3c327cf8a546dc4e8a1a0963a51716b821f35069d93432046003",
+  "dataset_n_rows": 34269,
+  "training_cohorts": {
+    "temporal_cv_train": [
+      "1999-2000",
+      "2001-2002",
+      "2003-2004",
+      "2005-2006"
+    ],
+    "temporal_10yr_holdout": [
+      "2007-2008",
+      "2009-2010"
+    ],
+    "final_production_fit": [
+      "1999-2000",
+      "2001-2002",
+      "2003-2004",
+      "2005-2006",
+      "2007-2008"
+    ]
+  },
+  "package_versions": {
+    "python": "3.11.18",
+    "numpy": "2.4.6",
+    "pandas": "3.1.2",
+    "scikit_learn": "1.9.1",
+    "skops": "0.16.0",
+    "lifelines": "0.30.0"
+  },
+  "tiers": {
+    "tier1": {
+      "tier": "tier1",
+      "feature_columns": [
+        "age_years",
+        "sbp_mmhg",
+        "dbp_mmhg",
+        "bmi_kg_m2",
+        "waist_cm",
+        "diabetes_hx",
+        "bp_meds",
+        "family_hx_early_cvd",
+        "sex",
+        "smoking_status",
+        "physical_activity"
+      ],
+      "selected_model": "ipcw_hgb_monotonic",
+      "artifact_path": "artifacts/tier1_fatal_cvd.skops",
+      "artifact_sha256": "4cae238731b8dc3c06717b0cb7250f8ee2383d715c13e581eef1a14b7499acb0",
+      "artifact_size_bytes": 748459,
+      "final_train_n": 15583,
+      "final_train_events_10yr": 369,
+      "calibration_params": {
+        "method": "platt_sigmoid",
+        "intercept": -0.09452427,
+        "slope": 0.96622531
+      },
+      "calibration_oof_comparison": {
+        "uncalibrated": {
+          "brier_score": 0.022015,
+          "ici": 0.001561
+        },
+        "platt_sigmoid": {
+          "valid_positive_slope": true,
+          "intercept": -0.094524,
+          "slope": 0.966225,
+          "brier_score": 0.022006,
+          "ici": 0.001438
+        },
+        "isotonic_benchmark": {
+          "brier_score": 0.021851,
+          "ici": 1e-06,
+          "note": "Reported as benchmark; excluded from final deployment to avoid overfitting at low (~2.4%) prevalence."
+        }
+      },
+      "candidate_comparison_temporal_2007_2010": {
+        "cause_specific_cox_cif": {
+          "deployable_skops": false,
+          "auroc": 0.8055,
+          "brier_score": 0.019023,
+          "ici": 0.010884,
+          "oe_ratio": 0.801,
+          "calibration_slope": 1.8645
+        },
+        "ipcw_logistic": {
+          "deployable_skops": true,
+          "calibration_method": "platt_sigmoid",
+          "auroc": 0.8161,
+          "brier_score": 0.019086,
+          "ici": 0.003702,
+          "oe_ratio": 0.8304,
+          "calibration_slope": 0.9089,
+          "monotonicity_passed": true
+        },
+        "ipcw_hgb_monotonic": {
+          "deployable_skops": true,
+          "calibration_method": "platt_sigmoid",
+          "auroc": 0.8177,
+          "brier_score": 0.018872,
+          "ici": 0.004534,
+          "oe_ratio": 0.7728,
+          "calibration_slope": 1.2337,
+          "monotonicity_passed": true
+        }
+      },
+      "temporal_holdout_2007_2010": {
+        "discrimination": {
+          "auroc": 0.8177,
+          "auroc_ci95": [
+            0.7878,
+            0.8488
+          ],
+          "auprc": 0.0832,
+          "auprc_ci95": [
+            0.0635,
+            0.1169
+          ]
+        },
+        "calibration": {
+          "n_evaluated": 6119,
+          "observed_events_weighted": 162.46,
+          "expected_events_weighted": 210.22,
+          "oe_ratio": 0.7728,
+          "calibration_intercept_citl": -0.2637,
+          "calibration_slope": 1.2337,
+          "brier_score": 0.018872,
+          "ici": 0.004534,
+          "loess_curve": {
+            "predicted": [
+              0.00601,
+              0.00623,
+              0.00652,
+              0.00733,
+              0.00783,
+              0.00882,
+              0.00966,
+              0.01037,
+              0.01125,
+              0.01236,
+              0.01511,
+              0.01848,
+              0.02151,
+              0.02497,
+              0.02959,
+              0.03597,
+              0.04554,
+              0.05928,
+              0.07776,
+              0.11912
+            ],
+            "observed": [
+              0.00039,
+              0.0008,
+              0.00134,
+              0.00283,
+              0.00372,
+              0.00543,
+              0.00679,
+              0.00785,
+              0.00904,
+              0.0103,
+              0.01203,
+              0.01602,
+              0.01859,
+              0.0211,
+              0.02813,
+              0.03859,
+              0.05373,
+              0.07323,
+              0.08463,
+              0.12255
+            ]
+          }
+        },
+        "decision_curve": {
+          "thresholds": [
+            0.01,
+            0.015,
+            0.02,
+            0.025,
+            0.03,
+            0.035,
+            0.04,
+            0.045,
+            0.05,
+            0.055,
+            0.06,
+            0.065,
+            0.07,
+            0.075,
+            0.08,
+            0.085,
+            0.09,
+            0.095,
+            0.1
+          ],
+          "net_benefit_model": [
+            0.013125,
+            0.010557,
+            0.009413,
+            0.008128,
+            0.007302,
+            0.006698,
+            0.00573,
+            0.004894,
+            0.00412,
+            0.003317,
+            0.002908,
+            0.002214,
+            0.001751,
+            0.001302,
+            0.000279,
+            7.5e-05,
+            5e-05,
+            7e-06,
+            8e-05
+          ],
+          "net_benefit_treat_all": [
+            0.01001,
+            0.004985,
+            -9.2e-05,
+            -0.00522,
+            -0.010402,
+            -0.015637,
+            -0.020927,
+            -0.026272,
+            -0.031673,
+            -0.037132,
+            -0.042649,
+            -0.048224,
+            -0.05386,
+            -0.059556,
+            -0.065315,
+            -0.071136,
+            -0.077022,
+            -0.082972,
+            -0.088989
+          ],
+          "net_benefit_treat_none": [
+            0.0,
+            0.0,
+            0.0,
+            0.0,
+            0.0,
+            0.0,
+            0.0,
+            0.0,
+            0.0,
+            0.0,
+            0.0,
+            0.0,
+            0.0,
+            0.0,
+            0.0,
+            0.0,
+            0.0,
+            0.0,
+            0.0
+          ]
+        },
+        "brier_baseline_null": 0.019514
+      },
+      "temporal_2011_2014_5yr_auroc": 0.8006,
+      "survival_c_index_2007_2018": 0.799,
+      "survival_c_index_2011_2018": 0.7787,
+      "nh_asian_2011_2018_evaluation": {
+        "n_rows": 2061,
+        "fatal_cvd_events": 9,
+        "survival_c_index": 0.8079,
+        "note": "Non-Hispanic Asian subgroup from NHANES 2011-2018 (RIDRETH3 == 6); short follow-up limits 10-yr calibration power."
+      },
+      "head_to_head_vs_prevent": null,
+      "fairness_disaggregated": {
+        "sex": {
+          "female": {
+            "n": 3143,
+            "events": 64,
+            "event_rate_pct": 1.551,
+            "auroc": 0.8306,
+            "oe_ratio": 0.6404,
+            "brier_score": 0.014941
+          },
+          "male": {
+            "n": 2976,
+            "events": 96,
+            "event_rate_pct": 2.462,
+            "auroc": 0.8054,
+            "oe_ratio": 0.8979,
+            "brier_score": 0.023078
+          }
+        },
+        "age_group": {
+          "30-49": {
+            "n": 2820,
+            "events": 20,
+            "event_rate_pct": 0.524,
+            "auroc": 0.7955,
+            "oe_ratio": 0.5418,
+            "brier_score": 0.00518
+          },
+          "50-64": {
+            "n": 1986,
+            "events": 40,
+            "event_rate_pct": 1.538,
+            "auroc": 0.6768,
+            "oe_ratio": 0.6943,
+            "brier_score": 0.015072
+          },
+          "65-79": {
+            "n": 1313,
+            "events": 100,
+            "event_rate_pct": 6.098,
+            "auroc": 0.6461,
+            "oe_ratio": 0.8882,
+            "brier_score": 0.056516
+          }
+        },
+        "race_ethnicity": {
+          "mexican_american": {
+            "n": 895,
+            "events": 14,
+            "event_rate_pct": 1.17,
+            "auroc": 0.7648,
+            "oe_ratio": 0.509,
+            "brier_score": 0.011789
+          },
+          "non_hispanic_black": {
+            "n": 1217,
+            "events": 38,
+            "event_rate_pct": 2.375,
+            "auroc": 0.7893,
+            "oe_ratio": 0.8262,
+            "brier_score": 0.022351
+          },
+          "non_hispanic_white": {
+            "n": 3080,
+            "events": 87,
+            "event_rate_pct": 2.16,
+            "auroc": 0.8358,
+            "oe_ratio": 0.8219,
+            "brier_score": 0.020282
+          },
+          "other_hispanic": {
+            "n": 684,
+            "events": 14,
+            "event_rate_pct": 1.584,
+            "auroc": 0.8219,
+            "oe_ratio": 0.6666,
+            "brier_score": 0.015176
+          },
+          "other_multiracial": {
+            "n": 243,
+            "events": 7,
+            "event_rate_pct": 2.151,
+            "auroc": 0.7831,
+            "oe_ratio": 1.0532,
+            "brier_score": 0.02056
+          }
+        }
+      },
+      "monotonicity_audit": {
+        "passed": true,
+        "checks": {
+          "age_plus_10": {
+            "passed": true,
+            "deltas": [
+              0.008567,
+              0.00475
+            ]
+          },
+          "sbp_plus_30": {
+            "passed": true,
+            "deltas": [
+              0.006292,
+              0.005508
+            ]
+          },
+          "smoking_current": {
+            "passed": true,
+            "deltas": [
+              0.003602,
+              0.003339
+            ]
+          },
+          "diabetes_yes": {
+            "passed": true,
+            "deltas": [
+              0.004138,
+              0.003917
+            ]
+          }
+        }
+      }
+    },
+    "tier2": {
+      "tier": "tier2",
+      "feature_columns": [
+        "age_years",
+        "sbp_mmhg",
+        "dbp_mmhg",
+        "bmi_kg_m2",
+        "waist_cm",
+        "diabetes_hx",
+        "bp_meds",
+        "family_hx_early_cvd",
+        "total_chol_mg_dl",
+        "hdl_chol_mg_dl",
+        "hba1c_pct",
+        "egfr_ckdepi2021",
+        "statin_use",
+        "uacr_mg_g",
+        "sex",
+        "smoking_status",
+        "physical_activity"
+      ],
+      "selected_model": "ipcw_hgb_monotonic",
+      "artifact_path": "artifacts/tier2_fatal_cvd.skops",
+      "artifact_sha256": "91967ad4a9903b9de70726ce26b784266ea77f47c6bf586ef6df140b89f0255d",
+      "artifact_size_bytes": 875748,
+      "final_train_n": 15583,
+      "final_train_events_10yr": 369,
+      "calibration_params": {
+        "method": "platt_sigmoid",
+        "intercept": -0.10050449,
+        "slope": 0.96195929
+      },
+      "calibration_oof_comparison": {
+        "uncalibrated": {
+          "brier_score": 0.021933,
+          "ici": 0.002417
+        },
+        "platt_sigmoid": {
+          "valid_positive_slope": true,
+          "intercept": -0.100504,
+          "slope": 0.961959,
+          "brier_score": 0.021912,
+          "ici": 0.00239
+        },
+        "isotonic_benchmark": {
+          "brier_score": 0.021698,
+          "ici": 1e-06,
+          "note": "Reported as benchmark; excluded from final deployment to avoid overfitting at low (~2.4%) prevalence."
+        }
+      },
+      "candidate_comparison_temporal_2007_2010": {
+        "cause_specific_cox_cif": {
+          "deployable_skops": false,
+          "auroc": 0.8057,
+          "brier_score": 0.018953,
+          "ici": 0.008858,
+          "oe_ratio": 0.797,
+          "calibration_slope": 1.5633
+        },
+        "ipcw_logistic": {
+          "deployable_skops": true,
+          "calibration_method": "platt_sigmoid",
+          "auroc": 0.8191,
+          "brier_score": 0.019058,
+          "ici": 0.003254,
+          "oe_ratio": 0.8393,
+          "calibration_slope": 0.9298,
+          "monotonicity_passed": true
+        },
+        "ipcw_hgb_monotonic": {
+          "deployable_skops": true,
+          "calibration_method": "platt_sigmoid",
+          "auroc": 0.83,
+          "brier_score": 0.018893,
+          "ici": 0.004997,
+          "oe_ratio": 0.7739,
+          "calibration_slope": 1.1161,
+          "monotonicity_passed": true
+        }
+      },
+      "temporal_holdout_2007_2010": {
+        "discrimination": {
+          "auroc": 0.83,
+          "auroc_ci95": [
+            0.8022,
+            0.8584
+          ],
+          "auprc": 0.084,
+          "auprc_ci95": [
+            0.0662,
+            0.1139
+          ]
+        },
+        "calibration": {
+          "n_evaluated": 6119,
+          "observed_events_weighted": 162.46,
+          "expected_events_weighted": 209.93,
+          "oe_ratio": 0.7739,
+          "calibration_intercept_citl": -0.2623,
+          "calibration_slope": 1.1161,
+          "brier_score": 0.018893,
+          "ici": 0.004997,
+          "loess_curve": {
+            "predicted": [
+              0.00414,
+              0.00487,
+              0.00548,
+              0.00619,
+              0.00683,
+              0.00754,
+              0.00833,
+              0.00927,
+              0.0103,
+              0.01153,
+              0.01309,
+              0.01549,
+              0.0184,
+              0.02253,
+              0.02786,
+              0.03515,
+              0.04521,
+              0.05872,
+              0.08103,
+              0.14557
+            ],
+            "observed": [
+              0.0,
+              0.00034,
+              0.00108,
+              0.00198,
+              0.00281,
+              0.00376,
+              0.00483,
+              0.00619,
+              0.0079,
+              0.01044,
+              0.01327,
+              0.01663,
+              0.02,
+              0.02097,
+              0.02826,
+              0.0402,
+              0.05457,
+              0.07057,
+              0.09313,
+              0.12238
+            ]
+          }
+        },
+        "decision_curve": {
+          "thresholds": [
+            0.01,
+            0.015,
+            0.02,
+            0.025,
+            0.03,
+            0.035,
+            0.04,
+            0.045,
+            0.05,
+            0.055,
+            0.06,
+            0.065,
+            0.07,
+            0.075,
+            0.08,
+            0.085,
+            0.09,
+            0.095,
+            0.1
+          ],
+          "net_benefit_model": [
+            0.013533,
+            0.011653,
+            0.009958,
+            0.008401,
+            0.007656,
+            0.007381,
+            0.006138,
+            0.004944,
+            0.004185,
+            0.003687,
+            0.003053,
+            0.002289,
+            0.001706,
+            0.001856,
+            0.001492,
+            0.000964,
+            0.000764,
+            0.000454,
+            0.000145
+          ],
+          "net_benefit_treat_all": [
+            0.01001,
+            0.004985,
+            -9.2e-05,
+            -0.00522,
+            -0.010402,
+            -0.015637,
+            -0.020927,
+            -0.026272,
+            -0.031673,
+            -0.037132,
+            -0.042649,
+            -0.048224,
+            -0.05386,
+            -0.059556,
+            -0.065315,
+            -0.071136,
+            -0.077022,
+            -0.082972,
+            -0.088989
+          ],
+          "net_benefit_treat_none": [
+            0.0,
+            0.0,
+            0.0,
+            0.0,
+            0.0,
+            0.0,
+            0.0,
+            0.0,
+            0.0,
+            0.0,
+            0.0,
+            0.0,
+            0.0,
+            0.0,
+            0.0,
+            0.0,
+            0.0,
+            0.0,
+            0.0
+          ]
+        },
+        "brier_baseline_null": 0.019514
+      },
+      "temporal_2011_2014_5yr_auroc": 0.8142,
+      "survival_c_index_2007_2018": 0.8113,
+      "survival_c_index_2011_2018": 0.7937,
+      "nh_asian_2011_2018_evaluation": {
+        "n_rows": 2061,
+        "fatal_cvd_events": 9,
+        "survival_c_index": 0.8445,
+        "note": "Non-Hispanic Asian subgroup from NHANES 2011-2018 (RIDRETH3 == 6); short follow-up limits 10-yr calibration power."
+      },
+      "head_to_head_vs_prevent": {
+        "available": true,
+        "n_compared": 4755,
+        "events_in_subset": 113,
+        "ml_fatal_cvd": {
+          "auroc": 0.8313,
+          "auprc": 0.0714,
+          "mean_predicted_pct": 2.44
+        },
+        "aha_prevent_base_total_cvd": {
+          "auroc": 0.835,
+          "auprc": 0.0692,
+          "mean_predicted_pct": 6.62
+        },
+        "semantic_note": "AHA PREVENT estimates 10-Yr TOTAL CVD (fatal + non-fatal), whereas ML estimates 10-Yr FATAL CVD mortality only; compare discrimination (AUROC/AUPRC), not raw mean % directly."
+      },
+      "fairness_disaggregated": {
+        "sex": {
+          "female": {
+            "n": 3143,
+            "events": 64,
+            "event_rate_pct": 1.551,
+            "auroc": 0.8449,
+            "oe_ratio": 0.656,
+            "brier_score": 0.015033
+          },
+          "male": {
+            "n": 2976,
+            "events": 96,
+            "event_rate_pct": 2.462,
+            "auroc": 0.816,
+            "oe_ratio": 0.8806,
+            "brier_score": 0.023025
+          }
+        },
+        "age_group": {
+          "30-49": {
+            "n": 2820,
+            "events": 20,
+            "event_rate_pct": 0.524,
+            "auroc": 0.8303,
+            "oe_ratio": 0.6005,
+            "brier_score": 0.005107
+          },
+          "50-64": {
+            "n": 1986,
+            "events": 40,
+            "event_rate_pct": 1.538,
+            "auroc": 0.7074,
+            "oe_ratio": 0.7189,
+            "brier_score": 0.015084
+          },
+          "65-79": {
+            "n": 1313,
+            "events": 100,
+            "event_rate_pct": 6.098,
+            "auroc": 0.6585,
+            "oe_ratio": 0.8485,
+            "brier_score": 0.05677
+          }
+        },
+        "race_ethnicity": {
+          "mexican_american": {
+            "n": 895,
+            "events": 14,
+            "event_rate_pct": 1.17,
+            "auroc": 0.7791,
+            "oe_ratio": 0.5021,
+            "brier_score": 0.011873
+          },
+          "non_hispanic_black": {
+            "n": 1217,
+            "events": 38,
+            "event_rate_pct": 2.375,
+            "auroc": 0.8073,
+            "oe_ratio": 0.805,
+            "brier_score": 0.022495
+          },
+          "non_hispanic_white": {
+            "n": 3080,
+            "events": 87,
+            "event_rate_pct": 2.16,
+            "auroc": 0.8422,
+            "oe_ratio": 0.8355,
+            "brier_score": 0.020259
+          },
+          "other_hispanic": {
+            "n": 684,
+            "events": 14,
+            "event_rate_pct": 1.584,
+            "auroc": 0.8459,
+            "oe_ratio": 0.6726,
+            "brier_score": 0.015138
+          },
+          "other_multiracial": {
+            "n": 243,
+            "events": 7,
+            "event_rate_pct": 2.151,
+            "auroc": 0.8179,
+            "oe_ratio": 1.0447,
+            "brier_score": 0.020471
+          }
+        }
+      },
+      "monotonicity_audit": {
+        "passed": true,
+        "checks": {
+          "age_plus_10": {
+            "passed": true,
+            "deltas": [
+              0.007528,
+              0.004806
+            ]
+          },
+          "sbp_plus_30": {
+            "passed": true,
+            "deltas": [
+              0.004768,
+              0.005864
+            ]
+          },
+          "smoking_current": {
+            "passed": true,
+            "deltas": [
+              0.003527,
+              0.002986
+            ]
+          },
+          "diabetes_yes": {
+            "passed": true,
+            "deltas": [
+              0.000428,
+              0.000502
+            ]
+          },
+          "hdl_minus_20": {
+            "passed": true,
+            "deltas": [
+              0.0,
+              0.0
+            ]
+          },
+          "egfr_minus_35": {
+            "passed": true,
+            "deltas": [
+              0.000499,
+              0.000777
+            ]
+          }
+        }
+      }
+    }
+  },
+  "disclosures": [
+    "Model predicts 10-Year FATAL CVD mortality only (heart disease 001 + stroke 005); non-fatal MI/stroke are unobserved.",
+    "75.3% of NHANES deaths are non-CVD competing causes; IPCW + competing-risk coding (event_code=3 -> y=0) prevents naive survival inflation.",
+    "Derived on US population (1999-2008); domain shift to Indonesia requires pairing with ESC SCORE2 Asia-Pacific Very High-Risk & WHO 2019 SEA."
+  ]
+}

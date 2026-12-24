@@ -1,0 +1,20 @@
+{
+  "schema_version": "2.0",
+  "source": "Kementerian Kesehatan RI — Survei Kesehatan Indonesia (SKI) 2023 & Program Cek Kesehatan Gratis (CKG) 2026",
+  "notes": "Public national prevalence aggregates used strictly as Indonesia domain-shift context and baseline sanity reference (NOT individual-level training data).",
+  "prevalence_pct": {
+    "hypertension_measured_18plus": 30.8,
+    "hypertension_diagnosed_18plus": 8.6,
+    "diabetes_blood_glucose_15plus": 11.7,
+    "diabetes_diagnosed_15plus": 2.2,
+    "obesity_bmi_27plus_18plus": 23.4,
+    "central_obesity_15plus": 36.8,
+    "current_smoking_adult_male_approx": 60.0
+  },
+  "ckg_program_context": {
+    "program_name": "Cek Kesehatan Gratis (CKG) Kemenkes RI 2026",
+    "setting": "FKTP (Puskesmas & Klinik Pratama)",
+    "screening_tier_alignment": "Tier 1 (Lab-Free) universal screening with selective escalation to Tier 2 (Lab-Enhanced)"
+  },
+  "score2_ap_region": "Very high (>=300 CVD deaths per 100,000)"
+}

@@ -1,246 +1,284 @@
-"""
-Interactive Plotly visualizations for Clinical Decision Support System.
-Includes Risk Speedometer Gauge, SHAP Waterfall/Bar, Confusion Matrix, and ROC Curve.
-"""
-from typing import List, Optional
+"""Plotly visualizations, probability-space SHAP attribution, and TRIPOD+AI tables for CDSS v2.0."""
+
+from __future__ import annotations
+
+from typing import Any
+
 import numpy as np
 import pandas as pd
-import plotly.express as px
 import plotly.graph_objects as go
-import shap
+
+from src.core.schemas import BaselineRiskEstimate, WhatIfScenario
+
+FEATURE_DISPLAY_LABELS: dict[str, str] = {
+    "age_years": "Usia (th)",
+    "sex": "Jenis Kelamin",
+    "sbp_mmhg": "Tekanan Sistolik (mmHg)",
+    "dbp_mmhg": "Tekanan Diastolik (mmHg)",
+    "bmi_kg_m2": "IMT (kg/m²)",
+    "waist_cm": "Lingkar Perut (cm)",
+    "smoking_status": "Status Merokok",
+    "diabetes_hx": "Riwayat Diabetes",
+    "bp_meds": "Obat Antihipertensi",
+    "physical_activity": "Aktivitas Fisik",
+    "family_hx_early_cvd": "Riwayat Keluarga PJK Dini",
+    "total_chol_mg_dl": "Kolesterol Total (mg/dL)",
+    "hdl_chol_mg_dl": "HDL-C (mg/dL)",
+    "hba1c_pct": "HbA1c (%)",
+    "egfr_ckdepi2021": "eGFR CKD-EPI 2021",
+    "statin_use": "Penggunaan Statin",
+    "uacr_mg_g": "UACR (mg/g)",
+}
 
 
-def plot_risk_gauge(probability: float) -> go.Figure:
-    """
-    Builds a clinical risk speedometer gauge with 3 triage color zones.
-    - Low Risk (0 - 40%): Green
-    - Borderline (40 - 60%): Yellow
-    - High Risk (60 - 100%): Red
-    """
-    gauge_color = "#DC2626" if probability >= 0.5 else "#059669"
-    fig = go.Figure(go.Indicator(
-        mode="gauge+number",
-        value=probability * 100,
-        domain={'x': [0, 1], 'y': [0, 1]},
-        title={'text': "Tingkat Probabilitas Risiko Kardiovaskular", 'font': {'size': 16}},
-        number={'suffix': "%", 'font': {'size': 38, 'color': gauge_color, 'weight': 'bold'}},
-        gauge={
-            'axis': {'range': [0, 100], 'tickwidth': 1, 'tickcolor': "#94A3B8"},
-            'bar': {'color': gauge_color, 'thickness': 0.28},
-            'bgcolor': "rgba(0,0,0,0)",
-            'borderwidth': 1,
-            'bordercolor': "rgba(128,128,128,0.2)",
-            'steps': [
-                {'range': [0, 40], 'color': 'rgba(16, 185, 129, 0.2)'},
-                {'range': [40, 60], 'color': 'rgba(245, 158, 11, 0.2)'},
-                {'range': [60, 100], 'color': 'rgba(239, 68, 68, 0.2)'}
-            ],
-            'threshold': {
-                'line': {'color': "#DC2626", 'width': 4},
-                'thickness': 0.75,
-                'value': 50
-            }
-        }
-    ))
-    fig.update_layout(height=280, margin=dict(l=20, r=20, t=40, b=20), paper_bgcolor="rgba(0,0,0,0)", plot_bgcolor="rgba(0,0,0,0)")
+def plot_risk_gauge_v2(
+    risk_pct: float,
+    title: str = "Risiko Total CVD 10 Tahun (%)",
+) -> go.Figure:
+    """Render 4-zone preventive risk gauge aligned strictly with CDSS v2.0 thresholds."""
+    clamped = float(max(0.0, min(50.0, risk_pct)))
+    bar_color = (
+        "#10B981"
+        if risk_pct < 5.0
+        else "#3B82F6"
+        if risk_pct < 7.5
+        else "#F59E0B"
+        if risk_pct < 20.0
+        else "#EF4444"
+    )
+    fig = go.Figure(
+        go.Indicator(
+            mode="gauge+number",
+            value=round(risk_pct, 1),
+            number={"suffix": "%", "font": {"size": 36}},
+            title={"text": title, "font": {"size": 15}},
+            gauge={
+                "axis": {"range": [0, max(40.0, round(clamped + 5.0, -1))], "tickwidth": 1},
+                "bar": {"color": bar_color},
+                "steps": [
+                    {"range": [0, 5.0], "color": "rgba(16, 185, 129, 0.22)"},
+                    {"range": [5.0, 7.5], "color": "rgba(59, 130, 246, 0.22)"},
+                    {"range": [7.5, 20.0], "color": "rgba(245, 158, 11, 0.22)"},
+                    {"range": [20.0, max(40.0, round(clamped + 5.0, -1))], "color": "rgba(239, 68, 68, 0.22)"},
+                ],
+                "threshold": {"line": {"color": "#DC2626", "width": 3}, "thickness": 0.75, "value": 20.0},
+            },
+        )
+    )
+    fig.update_layout(height=280, margin=dict(l=20, r=20, t=50, b=10))
     return fig
 
 
-def plot_shap_summary(model, scaler, input_data: List, feature_names: List[str]) -> Optional[go.Figure]:
-    """
-    Generates an interactive Plotly horizontal bar chart for patient-level SHAP values.
-    Attributes risk positive (Red) vs protective (Green) clinical factors.
-    """
-    explainer = shap.TreeExplainer(model)
-    df_input = pd.DataFrame([input_data], columns=feature_names)
-    scaled_raw = scaler.transform(df_input)
-    std_data = pd.DataFrame(scaled_raw, columns=feature_names)
-    shap_values = explainer.shap_values(std_data)
+def plot_regional_comparison(estimates: list[BaselineRiskEstimate]) -> go.Figure:
+    """Compare 10-year Total CVD risk estimates across US vs Indonesia/SEA engines."""
+    labels: list[str] = []
+    values: list[float] = []
+    colors: list[str] = []
+    color_map = {
+        "AHA-PREVENT": "#3B82F6",
+        "SCORE2-AP": "#EF4444",
+        "WHO-2019-SEA": "#F59E0B",
+    }
 
-    if isinstance(shap_values, list):
-        sv = shap_values[1][0]
-    elif hasattr(shap_values, "shape") and len(shap_values.shape) == 3:
-        sv = shap_values[0, :, 1]
+    for est in estimates:
+        if est.applicable and est.horizon_years == 10 and est.outcome == "total_cvd" and est.risk_pct is not None:
+            labels.append(f"{est.engine}<br>({est.variant} • {est.region})")
+            values.append(round(est.risk_pct, 2))
+            colors.append(color_map.get(est.engine, "#64748B"))
+
+    fig = go.Figure(
+        go.Bar(
+            x=labels,
+            y=values,
+            marker_color=colors,
+            text=[f"{v:.1f}%" for v in values],
+            textposition="outside",
+        )
+    )
+    fig.update_layout(
+        title="Perbandingan Estimasi 10-Th Total CVD Lintas Region (Fatal + Non-Fatal)",
+        yaxis_title="Risiko 10 Tahun (%)",
+        yaxis_range=[0, max(values, default=10.0) * 1.25 + 2.0],
+        height=310,
+        margin=dict(l=20, r=20, t=50, b=20),
+    )
+    return fig
+
+
+def compute_shap_fatal_cvd(
+    pipeline: Any,
+    explainer: Any,
+    x_df: pd.DataFrame,
+    feature_cols: list[str],
+    calibrated_prob: float,
+    base_rate: float = 0.0237,
+) -> dict[str, float]:
+    """Decompose SHAP attributions into probability-space percentage-point contributions."""
+    prep = pipeline.named_steps["preprocessor"]
+    x_trans = prep.transform(x_df[feature_cols])
+    raw_shap = explainer.shap_values(x_trans)
+    if isinstance(raw_shap, list):
+        vals = np.asarray(raw_shap[-1], dtype=float).ravel()
     else:
-        sv = shap_values[0]
-    sv = np.ravel(sv)
+        arr = np.asarray(raw_shap, dtype=float)
+        vals = arr[0, :, -1] if arr.ndim == 3 else arr[0].ravel()
 
-    readable_feature_names = [
-        'Nyeri Dada (cp)', 'Detak Jantung Max (thalach)', 'Kemiringan ST (slope)',
-        'Depresi ST EKG (oldpeak)', 'Angina Olahraga (exang)', 'Pembuluh Tersumbat (ca)',
-        'Thallium Scan (thal)', 'Gender (sex)', 'Usia (age)'
-    ]
+    # Map preprocessor output column order back to canonical names
+    num_cols = list(prep.transformers_[0][2])
+    cat_cols = list(prep.transformers_[1][2])
+    ordered_cols = num_cols + cat_cols
+    if len(vals) != len(ordered_cols):
+        ordered_cols = feature_cols[: len(vals)]
 
-    df_shap_plot = pd.DataFrame({
-        'Fitur': readable_feature_names,
-        'SHAP_Value': sv,
-        'Dampak': ['Meningkatkan Risiko' if v > 0 else 'Menurunkan Risiko' for v in sv],
-        'Nilai_Abs': np.abs(sv)
-    }).sort_values(by='SHAP_Value', ascending=True)
+    total_abs = float(np.sum(np.abs(vals)))
+    delta_pp = (calibrated_prob - base_rate) * 100.0
+    signed_sum = float(np.sum(vals))
 
-    color_map = {'Meningkatkan Risiko': '#DC2626', 'Menurunkan Risiko': '#059669'}
+    if abs(signed_sum) > 1e-9 and total_abs > 1e-9:
+        scale = delta_pp / signed_sum
+        # Guard against extreme scaling when raw sum is near zero
+        pp_vals = (vals / total_abs) * abs(delta_pp) if abs(scale) > 25.0 else vals * scale
+    else:
+        pp_vals = np.zeros_like(vals)
 
-    fig = px.bar(
-        df_shap_plot,
-        x='SHAP_Value',
-        y='Fitur',
-        color='Dampak',
-        color_discrete_map=color_map,
-        orientation='h',
-        title="Atribusi Faktor Risiko Pasien (Shapley Additive exPlanations)",
-        labels={'SHAP_Value': 'Pengaruh terhadap Log-Odds Risiko', 'Fitur': 'Parameter Klinis'}
+    mapping: dict[str, float] = {}
+    for col, val in zip(ordered_cols, pp_vals, strict=False):
+        label = FEATURE_DISPLAY_LABELS.get(col, col)
+        mapping[label] = round(float(val), 3)
+    return mapping
+
+
+def plot_shap_fatal_cvd(shap_map: dict[str, float], top_n: int = 8) -> go.Figure:
+    """Plot horizontal SHAP contribution bars in probability space (10-yr Fatal CVD)."""
+    ordered = sorted(shap_map.items(), key=lambda kv: abs(kv[1]), reverse=True)[:top_n]
+    ordered.reverse()
+    labels = [k for k, _ in ordered]
+    values = [v for _, v in ordered]
+    colors = ["#EF4444" if v > 0 else "#10B981" for v in values]
+
+    fig = go.Figure(
+        go.Bar(
+            x=values,
+            y=labels,
+            orientation="h",
+            marker_color=colors,
+            text=[f"{v:+.2f} poin %" for v in values],
+            textposition="outside",
+        )
     )
     fig.update_layout(
-        height=380,
-        paper_bgcolor="rgba(0,0,0,0)",
-        plot_bgcolor="rgba(0,0,0,0)",
-        xaxis=dict(showgrid=True, gridcolor='rgba(128,128,128,0.2)', zeroline=True, zerolinecolor='rgba(128,128,128,0.4)'),
-        yaxis=dict(title=''),
-        margin=dict(l=20, r=20, t=40, b=20),
-        legend=dict(orientation="h", yanchor="bottom", y=1.02, xanchor="right", x=1)
-    )
-    return fig
-
-
-def plot_model_comparison(df_comp: pd.DataFrame) -> go.Figure:
-    """Renders grouped bar chart comparing Accuracy, Recall, and ROC-AUC across algorithms."""
-    fig = px.bar(
-        df_comp,
-        x="Model",
-        y=["Accuracy", "Recall", "AUC-ROC"],
-        barmode="group",
-        title="Perbandingan Metrik Utama antar Algoritma (MLflow Tracking)",
-        color_discrete_sequence=['#1E3A8A', '#059669', '#DC2626']
-    )
-    fig.update_layout(
-        height=350,
-        margin=dict(l=20, r=20, t=40, b=20),
-        paper_bgcolor="rgba(0,0,0,0)",
-        plot_bgcolor="rgba(0,0,0,0)"
-    )
-    return fig
-
-
-def plot_confusion_matrix(cm: np.ndarray) -> go.Figure:
-    """
-    Renders an interactive annotated Plotly Heatmap for holdout test confusion matrix.
-    Includes exact patient counts and percentages per quadrant.
-    """
-    x_labels = ['Prediksi Sehat (0)', 'Prediksi Sakit (1)']
-    y_labels = ['Aktual Sehat (0)', 'Aktual Sakit (1)']
-    total_samples = np.sum(cm)
-
-    annotations = []
-    for i, row in enumerate(cm):
-        for j, val in enumerate(row):
-            pct = (val / total_samples) * 100
-            annotations.append(dict(
-                x=x_labels[j], y=y_labels[i],
-                text=f"<b>{val} Pasien</b><br>({pct:.1f}%)",
-                showarrow=False,
-                font=dict(color="white" if val > np.max(cm) / 2 else "#1E293B", size=14)
-            ))
-
-    fig = go.Figure(data=go.Heatmap(
-        z=cm, x=x_labels, y=y_labels,
-        colorscale='Blues', showscale=False
-    ))
-    fig.update_layout(
-        annotations=annotations,
+        title="Faktor Pendorong Risiko Mortalitas CVD 10-Th (NHANES ML)",
+        xaxis_title="Kontribusi terhadap Probabilitas Mortalitas CVD 10-Th",
         height=320,
-        margin=dict(l=20, r=20, t=30, b=20),
-        paper_bgcolor="rgba(0,0,0,0)",
-        plot_bgcolor="rgba(0,0,0,0)"
+        margin=dict(l=20, r=40, t=50, b=35),
     )
     return fig
 
 
-def plot_roc_curve(fpr, tpr, roc_auc: float) -> go.Figure:
-    """Renders an interactive ROC Curve with the optimal threshold area."""
+def plot_what_if_bars(scenarios: list[WhatIfScenario]) -> go.Figure:
+    """Plot absolute risk reduction per modifiable intervention scenario."""
+    if not scenarios:
+        fig = go.Figure()
+        fig.update_layout(title="Tidak ada skenario intervensi tambahan pada profil ini.", height=220)
+        return fig
+
+    pct_scenarios = [s for s in scenarios if "poin" not in s.engine_used.lower()]
+    target = pct_scenarios if pct_scenarios else scenarios
+    unit = "poin %" if pct_scenarios else "poin JAKVAS"
+
+    labels = [s.label for s in target]
+    reductions = [s.abs_reduction_pct for s in target]
+    fig = go.Figure(
+        go.Bar(
+            x=labels,
+            y=reductions,
+            marker_color="#10B981",
+            text=[f"-{v:.2f} {unit}" for v in reductions],
+            textposition="outside",
+        )
+    )
+    fig.update_layout(
+        title="Simulasi Penurunan Risiko Absolut (Intervensi Termodifikasi)",
+        yaxis_title=f"Penurunan Absolut ({unit})",
+        yaxis_range=[0, max(reductions, default=1.0) * 1.3 + 0.5],
+        height=300,
+        margin=dict(l=20, r=20, t=50, b=40),
+    )
+    return fig
+
+
+def plot_calibration_loess(loess_curve: dict[str, list[float]], tier_label: str) -> go.Figure:
+    """Plot LOESS flexible calibration curve against ideal 45-degree diagonal."""
+    pred = [x * 100.0 for x in loess_curve.get("predicted", [])]
+    obs = [x * 100.0 for x in loess_curve.get("observed", [])]
+    max_axis = max(max(pred, default=10.0), max(obs, default=10.0), 5.0) * 1.1
+
     fig = go.Figure()
-    fig.add_trace(go.Scatter(
-        x=fpr, y=tpr,
-        mode='lines',
-        line=dict(color='#3B82F6', width=3),
-        name=f"Random Forest (AUC = {roc_auc:.3f})"
-    ))
-    fig.add_trace(go.Scatter(
-        x=[0, 1], y=[0, 1],
-        mode='lines',
-        line=dict(color='#94A3B8', dash='dash'),
-        name="Random Chance"
-    ))
+    fig.add_trace(
+        go.Scatter(
+            x=[0, max_axis],
+            y=[0, max_axis],
+            mode="lines",
+            name="Kalibrasi Ideal",
+            line=dict(dash="dash", color="#64748B"),
+        )
+    )
+    fig.add_trace(
+        go.Scatter(
+            x=pred,
+            y=obs,
+            mode="lines+markers",
+            name="LOESS Teramati",
+            line=dict(color="#3B82F6", width=2.5),
+        )
+    )
     fig.update_layout(
+        title=f"Kurva Kalibrasi LOESS — {tier_label}",
+        xaxis_title="Probabilitas Diprediksi (%)",
+        yaxis_title="Risiko Teramati (%)",
         height=320,
-        xaxis=dict(title="False Positive Rate (1 - Spesifisitas)", showgrid=True, gridcolor='rgba(128,128,128,0.2)'),
-        yaxis=dict(title="True Positive Rate (Sensitivitas)", showgrid=True, gridcolor='rgba(128,128,128,0.2)'),
-        margin=dict(l=20, r=20, t=30, b=20),
-        legend=dict(x=0.55, y=0.1),
-        paper_bgcolor="rgba(0,0,0,0)",
-        plot_bgcolor="rgba(0,0,0,0)"
+        margin=dict(l=20, r=20, t=50, b=30),
     )
     return fig
 
 
-def plot_feature_importance(df_feat: pd.DataFrame) -> go.Figure:
-    """Renders horizontal bar chart for Random Forest Gini Feature Importance."""
-    fig = px.bar(
-        df_feat,
-        x="Importance",
-        y="Feature",
-        orientation='h',
-        color="Importance",
-        color_continuous_scale="Viridis",
-        title="Random Forest Gini Feature Importance (MDI)",
-        labels={'Importance': 'Tingkat Kepentingan Relatif (0-1)', 'Feature': 'Parameter Medis'}
-    )
+def plot_decision_curve(dca: dict[str, list[float]], tier_label: str) -> go.Figure:
+    """Plot Decision Curve Analysis (Net Benefit) across 1%–10% Fatal CVD thresholds."""
+    th = [x * 100.0 for x in dca.get("thresholds", [])]
+    fig = go.Figure()
+    fig.add_trace(go.Scatter(x=th, y=dca.get("net_benefit_model", []), mode="lines+markers", name="Model ML", line=dict(color="#10B981", width=2.5)))
+    fig.add_trace(go.Scatter(x=th, y=dca.get("net_benefit_treat_all", []), mode="lines", name="Treat All", line=dict(color="#F59E0B", dash="dash")))
+    fig.add_trace(go.Scatter(x=th, y=dca.get("net_benefit_treat_none", []), mode="lines", name="Treat None", line=dict(color="#64748B", dash="dot")))
     fig.update_layout(
-        height=380,
-        yaxis=dict(autorange="reversed"),
-        margin=dict(l=20, r=20, t=40, b=20),
-        paper_bgcolor="rgba(0,0,0,0)",
-        plot_bgcolor="rgba(0,0,0,0)"
+        title=f"Decision Curve Analysis (Net Benefit) — {tier_label}",
+        xaxis_title="Ambang Keputusan Fatal CVD 10-Th (%)",
+        yaxis_title="Net Benefit",
+        height=320,
+        margin=dict(l=20, r=20, t=50, b=30),
     )
     return fig
 
 
-def plot_eda_scatter(df_raw: pd.DataFrame) -> go.Figure:
-    """Renders scatter plot of Patient Age vs Max Heart Rate with risk coloring."""
-    fig = px.scatter(
-        df_raw,
-        x="age",
-        y="thalach",
-        color="Status",
-        color_discrete_map={'Normal / Sehat (0)': '#059669', 'Penyakit Jantung (1)': '#DC2626'},
-        labels={'age': 'Usia (Tahun)', 'thalach': 'Detak Jantung Maksimal (bpm)'},
-        hover_data=['cp', 'oldpeak']
-    )
-    fig.update_layout(
-        height=350,
-        margin=dict(l=20, r=20, t=30, b=20),
-        paper_bgcolor="rgba(0,0,0,0)",
-        plot_bgcolor="rgba(0,0,0,0)"
-    )
-    return fig
-
-
-def plot_eda_bar(df_raw: pd.DataFrame) -> go.Figure:
-    """Renders grouped bar chart of Exercise Induced Angina vs Disease Status."""
-    df_exang = df_raw.groupby(['exang', 'Status']).size().reset_index(name='Jumlah Pasien')
-    df_exang['Exercise Angina'] = df_exang['exang'].map({0: 'Tidak Ada Angina Olahraga', 1: 'Ada Angina Olahraga'})
-
-    fig = px.bar(
-        df_exang,
-        x="Exercise Angina",
-        y="Jumlah Pasien",
-        color="Status",
-        barmode="group",
-        color_discrete_map={'Normal / Sehat (0)': '#059669', 'Penyakit Jantung (1)': '#DC2626'}
-    )
-    fig.update_layout(
-        height=350,
-        margin=dict(l=20, r=20, t=30, b=20),
-        paper_bgcolor="rgba(0,0,0,0)",
-        plot_bgcolor="rgba(0,0,0,0)"
-    )
-    return fig
+def build_fairness_dataframe(fairness: dict[str, dict[str, dict[str, Any]]]) -> pd.DataFrame:
+    """Flatten disaggregated fairness dict into a readable DataFrame."""
+    rows: list[dict[str, Any]] = []
+    dim_labels = {
+        "sex": "Jenis Kelamin",
+        "age_group": "Strata Usia",
+        "race_ethnicity": "Ras/Etnis",
+    }
+    for dim, groups in fairness.items():
+        for grp, stats in groups.items():
+            rows.append(
+                {
+                    "Dimensi": dim_labels.get(dim, dim),
+                    "Sub-Grup": grp,
+                    "N": stats.get("n"),
+                    "Events": stats.get("events"),
+                    "Event Rate (%)": stats.get("event_rate_pct"),
+                    "AUROC": stats.get("auroc"),
+                    "O:E Ratio": stats.get("oe_ratio"),
+                    "Brier": stats.get("brier_score"),
+                }
+            )
+    return pd.DataFrame(rows)

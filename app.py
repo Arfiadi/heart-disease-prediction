@@ -1,578 +1,720 @@
+"""Streamlit Clinician Cockpit v2.0 — Primary Care Cardiovascular Risk Stratification CDSS."""
+
+from __future__ import annotations
+
+import json
 import os
 import sys
-import time
-import pickle
-from datetime import datetime
-import numpy as np
-import pandas as pd
-from PIL import Image
-import streamlit as st
+from pathlib import Path
+from typing import Any
 
-# Ensure project root is on sys.path for relative submodule resolution
+import pandas as pd
+import shap
+import streamlit as st
+from PIL import Image
+
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 if BASE_DIR not in sys.path:
     sys.path.insert(0, BASE_DIR)
 
-from src.services.llm_advisor import get_lifestyle_recommendation
-from src.ui import (
+from src.core import (  # noqa: E402
+    LOINC_CODES,
+    SECONDARY_PREVENTION_ICD10_PREFIXES,
+    AcuteSymptomFlags,
+    AssessmentResult,
+    EligibilityContext,
+    Tier1PatientInput,
+    Tier2PatientInput,
+)
+from src.data.reference_loaders import load_ski_2023_reference  # noqa: E402
+from src.services.audit_logger import AuditLogger  # noqa: E402
+from src.services.fhir_mapper import from_fhir_bundle  # noqa: E402
+from src.services.orchestrator import (  # noqa: E402
+    CDSSRuntimeResources,
+    _patient_to_ml_dataframe,
+    assess_patient,
+    get_runtime_resources,
+)
+from src.ui import (  # noqa: E402
     apply_custom_styles,
+    build_fairness_dataframe,
+    compute_shap_fatal_cvd,
+    generate_clinical_report_v2,
+    generate_fhir_report_json,
+    plot_calibration_loess,
+    plot_decision_curve,
+    plot_regional_comparison,
+    plot_risk_gauge_v2,
+    plot_shap_fatal_cvd,
+    plot_what_if_bars,
     render_system_banner,
-    plot_risk_gauge,
-    plot_shap_summary,
-    plot_model_comparison,
-    plot_confusion_matrix,
-    plot_roc_curve,
-    plot_feature_importance,
-    plot_eda_scatter,
-    plot_eda_bar,
-    generate_clinical_report,
 )
 
-# --- Base Directory & File Paths (Streamlit Cloud Safe) ---
-ARTIFACTS_PATH = os.path.join(BASE_DIR, 'heart_disease_artifacts.pkl')
-DATA_PATH = os.path.join(BASE_DIR, 'heart.csv')
-IMAGE_PATH = (
-    os.path.join(BASE_DIR, 'assets', 'heart.jpg')
-    if os.path.exists(os.path.join(BASE_DIR, 'assets', 'heart.jpg'))
-    else os.path.join(BASE_DIR, 'heart.jpg')
-)
-
-# --- Page Configuration ---
 st.set_page_config(
-    page_title="Heart Disease Clinical Decision Support System",
+    page_title="Primary Care CVD CDSS v2.0",
     page_icon="🫀",
     layout="wide",
-    initial_sidebar_state="expanded"
+    initial_sidebar_state="expanded",
 )
-
-# --- Apply Medical Design System ---
 apply_custom_styles()
 
 
-# --- Artifact Loading ---
 @st.cache_resource
-def load_artifacts():
-    """
-    Load serialized model, scaler, and evaluation metrics safely with fallback paths.
-    """
-    path_candidates = [
-        ARTIFACTS_PATH,
-        'heart_disease_artifacts.pkl',
-        os.path.join(os.getcwd(), 'heart_disease_artifacts.pkl')
-    ]
-    for p in path_candidates:
-        if os.path.exists(p):
-            try:
-                with open(p, 'rb') as file:
-                    return pickle.load(file)
-            except Exception as e:
-                st.error(f"Gagal memuat artefak model dari {p}: {e}")
-                return None
+def load_resources() -> CDSSRuntimeResources:
+    return get_runtime_resources()
+
+
+@st.cache_resource
+def load_shap_explainer(_pipeline: Any) -> Any:
+    classifier = _pipeline.named_steps["classifier"]
+    return shap.TreeExplainer(classifier)
+
+
+RESOURCES = load_resources()
+MODEL_CARD = RESOURCES.model_card
+DATASET_CARD = RESOURCES.dataset_card
+
+PRESETS: dict[str, dict[str, Any]] = {
+    "Custom Input": {},
+    "1. Dewasa Sehat Tier 1 (<5%)": {
+        "mode": "Tier 1 (Lab-Free)",
+        "age_years": 38,
+        "sex": "female",
+        "sbp_mmhg": 116.0,
+        "dbp_mmhg": 74.0,
+        "bmi_kg_m2": 22.0,
+        "waist_cm": 74.0,
+        "smoking_status": "never",
+        "diabetes_hx": False,
+        "bp_meds": False,
+        "physical_activity": "high",
+        "acute_chest_pain_gt_15m": False,
+    },
+    "2. DM + Hipertensi Tier 2 (HbA1c 9,2% — Erratum Okt 2026)": {
+        "mode": "Tier 2 (Lab-Enhanced)",
+        "age_years": 50,
+        "sex": "female",
+        "sbp_mmhg": 160.0,
+        "dbp_mmhg": 90.0,
+        "bmi_kg_m2": 35.0,
+        "waist_cm": 100.0,
+        "smoking_status": "never",
+        "diabetes_hx": True,
+        "bp_meds": True,
+        "physical_activity": "low",
+        "total_chol_mg_dl": 200.0,
+        "hdl_chol_mg_dl": 45.0,
+        "statin_use": False,
+        "egfr_ckdepi2021": 90.0,
+        "hba1c_pct": 9.2,
+        "uacr_mg_g": 0.0,
+        "acute_chest_pain_gt_15m": False,
+    },
+    "3. Hipertensi Berat Tier 2 (SBP 190 mmHg)": {
+        "mode": "Tier 2 (Lab-Enhanced)",
+        "age_years": 58,
+        "sex": "male",
+        "sbp_mmhg": 190.0,
+        "dbp_mmhg": 108.0,
+        "bmi_kg_m2": 29.0,
+        "waist_cm": 102.0,
+        "smoking_status": "current",
+        "diabetes_hx": True,
+        "bp_meds": True,
+        "physical_activity": "sedentary",
+        "total_chol_mg_dl": 248.0,
+        "hdl_chol_mg_dl": 38.0,
+        "statin_use": False,
+        "egfr_ckdepi2021": 62.0,
+        "hba1c_pct": 8.4,
+        "uacr_mg_g": 45.0,
+        "acute_chest_pain_gt_15m": False,
+    },
+    "4. Simulasi Red-Flag SKA Akut (Bypass IGD)": {
+        "mode": "Tier 1 (Lab-Free)",
+        "age_years": 56,
+        "sex": "male",
+        "sbp_mmhg": 152.0,
+        "dbp_mmhg": 94.0,
+        "bmi_kg_m2": 27.5,
+        "waist_cm": 96.0,
+        "smoking_status": "current",
+        "diabetes_hx": False,
+        "bp_meds": False,
+        "physical_activity": "sedentary",
+        "acute_chest_pain_gt_15m": True,
+    },
+}
+
+
+def _primary_total_cvd_pct(result: AssessmentResult) -> tuple[str, float] | None:
+    for engine_pref in ("AHA-PREVENT", "WHO-2019-SEA", "SCORE2-AP"):
+        match = next(
+            (
+                e
+                for e in result.baseline_estimates
+                if e.engine == engine_pref
+                and e.applicable
+                and e.horizon_years == 10
+                and e.outcome == "total_cvd"
+                and e.risk_pct is not None
+            ),
+            None,
+        )
+        if match is not None and match.risk_pct is not None:
+            return f"{match.engine} ({match.variant})", match.risk_pct
     return None
 
 
-artifacts = load_artifacts()
-pipeline = artifacts.get('pipeline') or artifacts.get('best_pipeline') if artifacts else None
-model = artifacts.get('best_model') if artifacts else None
-scaler = artifacts.get('scaler') if artifacts else None
+def page_home() -> None:
+    render_system_banner(MODEL_CARD)
+    st.title("🫀 Primary Care Cardiovascular Risk Stratification CDSS v2.0")
+    st.markdown(
+        "Alat bantu keputusan klinis (**HCP-facing**) untuk **pencegahan primer kardiovaskular** "
+        "pada dewasa asimtomatik usia **30–79 tahun** tanpa riwayat CVD di layanan primer Indonesia "
+        "(FKTP / Puskesmas / CKG / MCU)."
+    )
+    st.warning(
+        "**Disclaimer Klinis & Batas Penggunaan:** Sistem ini ditujukan khusus bagi tenaga kesehatan "
+        "dan keperluan riset/edukasi. **Bukan** diagnosis otomatis, **bukan** pengganti keputusan dokter, "
+        "dan **tidak berlaku** pada nyeri dada akut (SKA), pencegahan sekunder, atau kehamilan."
+    )
 
-# Extract steps from pipeline if needed and preserve feature names
-if pipeline is not None:
-    if model is None and hasattr(pipeline, "named_steps") and "classifier" in pipeline.named_steps:
-        model = pipeline.named_steps["classifier"]
-    if scaler is None and hasattr(pipeline, "named_steps") and "scaler" in pipeline.named_steps:
-        scaler = pipeline.named_steps["scaler"]
-    if hasattr(pipeline, "named_steps") and "scaler" in pipeline.named_steps:
-        if hasattr(pipeline.named_steps["scaler"], "set_output"):
-            pipeline.named_steps["scaler"].set_output(transform="pandas")
+    t1 = MODEL_CARD.get("tiers", {}).get("tier1", {})
+    t2 = MODEL_CARD.get("tiers", {}).get("tier2", {})
+    n_clean = DATASET_CARD.get("events_1999_2018", {}).get("n_clean_pp", 0)
+    t1_auc = t1.get("temporal_holdout_2007_2010", {}).get("discrimination", {}).get("auroc")
+    t2_auc = t2.get("temporal_holdout_2007_2010", {}).get("discrimination", {}).get("auroc")
+    asian_c = t2.get("nh_asian_2011_2018_evaluation", {}).get("survival_c_index")
 
-if scaler is not None and hasattr(scaler, "set_output"):
-    scaler.set_output(transform="pandas")
+    c1, c2, c3, c4 = st.columns(4)
+    c1.metric("Kohort NHANES CleanPP", f"{n_clean:,}" if n_clean else "N/A", "1999–2018 + LMF 2019")
+    c2.metric("Tier 1 AUROC (2007–2010)", f"{t1_auc:.4f}" if isinstance(t1_auc, (int, float)) else "N/A", "Lab-Free Fatal CVD")
+    c3.metric("Tier 2 AUROC (2007–2010)", f"{t2_auc:.4f}" if isinstance(t2_auc, (int, float)) else "N/A", "Lab-Enhanced Fatal CVD")
+    c4.metric("NH-Asian C-index (2011–18)", f"{asian_c:.4f}" if isinstance(asian_c, (int, float)) else "N/A", "Sub-grup Asia (N=2.061)")
 
-feature_names = artifacts.get('feature_names', [
-    'cp', 'thalach', 'slope', 'oldpeak', 'exang', 'ca', 'thal', 'sex', 'age'
-]) if artifacts else [
-    'cp', 'thalach', 'slope', 'oldpeak', 'exang', 'ca', 'thal', 'sex', 'age'
-]
-
-
-# --- Helper Prediction Functions (Atomic Pipeline with Legacy Fallback) ---
-def predict_heart_disease(input_data):
-    df_input = pd.DataFrame([input_data], columns=feature_names)
-    if pipeline is not None:
-        return int(pipeline.predict(df_input)[0])
-    scaled_data = pd.DataFrame(scaler.transform(df_input), columns=feature_names)
-    prediction = model.predict(scaled_data)
-    return int(prediction[0])
-
-
-def predict_heart_disease_proba(input_data):
-    df_input = pd.DataFrame([input_data], columns=feature_names)
-    if pipeline is not None:
-        return float(pipeline.predict_proba(df_input)[0, 1])
-    scaled_data = pd.DataFrame(scaler.transform(df_input), columns=feature_names)
-    return float(model.predict_proba(scaled_data)[0, 1])
-
-
-@st.cache_data(show_spinner=False)
-def cached_lifestyle_recommendation(age: int, sex: int, thalach: int, cp: str, prediction: int) -> str:
-    patient_data_dict = {
-        'age': age,
-        'sex': sex,
-        'thalach': thalach,
-        'cp': cp
-    }
-    return get_lifestyle_recommendation(patient_data_dict, prediction)
-
-
-# --- PAGE 1: RINGKASAN EKSEKUTIF & BERANDA ---
-def page_home():
-    render_system_banner()
-
-    st.title("🫀 Clinical Decision Support System: Skrining Penyakit Jantung")
-    st.markdown("""
-    Sistem berbasis kecerdasan buatan (*AI Clinical Decision Support System*) yang mengintegrasikan 
-    **Machine Learning Terkalibrasi (Random Forest Tuned, AUC 0.898)**, **Explainable AI (SHAP)**, dan **Medical AI Advisor** 
-    guna membantu klinisi serta pasien mendapatkan estimasi risiko dini yang transparan dan dapat dipertanggungjawabkan.
-    """)
     st.divider()
+    col_l, col_r = st.columns([1.3, 1])
+    with col_l:
+        st.subheader("Pemisahan Semantik Tiga Lapis (Anti-Bias)")
+        st.markdown(
+            """
+            1. **Layer 0 — Safety & Eligibility Gate:** *Hard bypass* instan untuk *red-flag* SKA (`Kepmenkes HK.01.07/MENKES/876/2026`), eksklusi pencegahan sekunder WHO ICD-10 (2010), dan peringatan krisis `SBP > 180` / `DBP > 120` tanpa *silent clipping*.
+            2. **Layer 1A — Total CVD 10-Th (Fatal + Non-Fatal):** Persamaan klinis deterministik tervalidasi — **AHA PREVENT (Oct 2026 Erratum)**, **ESC SCORE2 Asia-Pacific (*Very High-Risk* Indonesia)**, **WHO 2019 Southeast Asia**, dan **JAKVAS (Kusmana 2002)**.
+            3. **Layer 1B — 10-Yr Fatal CVD Mortality (ML Terbuka):** Model *competing-risk* monotonik (`skops`) pada NHANES 1999–2018 + NCHS 2019 LMF — **dilabeli jujur sebagai mortalitas fatal saja (BUKAN Total CVD)**.
+            4. **Layer 3 — Hybrid RAG + Gemini 3.8 Flash:** Terikat pada 20 *chunk* pedoman terverifikasi dengan *Zero-PII gate* (UU PDP Ps. 56) & fallback deterministik 4 jenjang × 2 mode.
+            """
+        )
+        tier_df = pd.DataFrame(
+            [
+                {
+                    "Mode": "Tier 1 (Lab-Free)",
+                    "Konteks": "Puskesmas / Posbindu / CKG",
+                    "Input Utama": "Usia, sex, TD, IMT, waist, rokok, DM, obat HTN, aktivitas fisik",
+                    "Baseline Aktif": "JAKVAS (30–64) + WHO 2019 Non-Lab SEA (40–74)",
+                },
+                {
+                    "Mode": "Tier 2 (Lab-Enhanced)",
+                    "Konteks": "Klinik Pratama / MCU",
+                    "Input Utama": "Tier 1 + TC, HDL, eGFR (CKD-EPI 2021) / Kreatinin, statin, ops. HbA1c/UACR",
+                    "Baseline Aktif": "AHA PREVENT (30–79) + SCORE2-AP ID (40–69 non-DM) + WHO 2019 Lab (40–74)",
+                },
+            ]
+        )
+        st.dataframe(tier_df, use_container_width=True, hide_index=True)
 
-    # Top KPI Cards
-    col_kpi1, col_kpi2, col_kpi3, col_kpi4 = st.columns(4)
-    with col_kpi1:
-        st.metric(label="Model ROC-AUC", value="0.898", delta="+0.04 vs Baseline")
-    with col_kpi2:
-        st.metric(label="5-Fold CV Accuracy", value="83.0%", delta="±5.4% Stability")
-    with col_kpi3:
-        st.metric(label="Clinical Recall", value="82.4%", delta="Prioritas Sensitivitas")
-    with col_kpi4:
-        st.metric(label="Explainability Engine", value="SHAP Tree", delta="Game Theory XAI")
-
-    st.markdown("---")
-
-    col_info, col_img = st.columns([1.2, 1])
-    with col_info:
-        st.subheader("💡 Mengapa Pendekatan Sistem Ini Berbeda?")
-        st.markdown("""
-        1. **Rigor Validasi Silang (Anti Lucky-Split)**:
-           Model dievaluasi menggunakan *5-Fold Stratified Cross-Validation* dan *20% holdout test set* independen untuk menjamin kestabilan prediksi pada data baru.
-        2. **Optimasi Biaya Klinis (False Negative vs False Positive)**:
-           Dalam domain kardiologi, **False Negative** (pasien sakit dikira normal) berisiko fatal. Model dirancang memprioritaskan sensitivitas tinggi tanpa membebani fasilitas kesehatan dengan *over-diagnosis*.
-        3. **Explainable AI Transparan**:
-           Bukan model *black-box*. Setiap keputusan prediksi dibedah kontribusi fiturnya secara interaktif menggunakan nilai SHAP.
-        4. **Rekomendasi Gaya Hidup Tahan Banting**:
-           Terintegrasi dengan Google Gemini AI dan dilengkapi protokol medis berbasis aturan (*graceful fallback*) yang aktif otomatis saat koneksi offline.
-        """)
-        st.info("👉 **Mulai Skrining**: Gunakan menu **'Form Skrining Pasien'** di sidebar untuk mencoba analisis dengan kasus contoh 1-klik.")
-
-    with col_img:
-        image_loaded = False
-        if os.path.exists(IMAGE_PATH):
-            try:
-                img = Image.open(IMAGE_PATH)
-                st.image(img, caption="Cardiovascular Clinical Care Platform", use_container_width=True)
-                image_loaded = True
-            except Exception:
-                pass
-        if not image_loaded:
-            st.image("https://images.unsplash.com/photo-1628348068343-c6a848d2b6dd?w=800", caption="Cardiovascular Care", use_container_width=True)
+    with col_r:
+        img_path = Path(BASE_DIR) / "assets" / "heart.jpg"
+        if img_path.exists():
+            st.image(Image.open(img_path), caption="CDSS Pencegahan Primer Kardiovaskular (T₀)", use_container_width=True)
 
 
-# --- PAGE 2: FORM PREDIKSI PASIEN ---
-def page_prediksi():
-    render_system_banner()
-
-    st.title("🩺 Form Skrining Klinis & Stratifikasi Risiko")
-    st.markdown("Isi rekam medis pasien di bawah ini atau gunakan **Preset Kasus Cepat** untuk mengisi profil pasien contoh secara instan.")
-
-    if model is None or scaler is None:
-        st.error("Artefak model tidak ditemukan. Pastikan file `heart_disease_artifacts.pkl` tersedia.")
+def _render_assessment_panels(patient: Tier1PatientInput | Tier2PatientInput, result: AssessmentResult) -> None:
+    gate = result.gate_decision
+    if gate.status == "bypass_acute_ska":
+        st.markdown(
+            f"""
+            <div class="emergency-banner">
+                <h3>🚨 BYPASS KEGAWATDARURATAN — SUSPEK SKA AKUT</h3>
+                <p><strong>{gate.reason}</strong></p>
+                <p>{gate.escalation_action or ''}</p>
+            </div>
+            """,
+            unsafe_allow_html=True,
+        )
+        st.download_button(
+            "Unduh Ringkasan Eskalasi (.txt)",
+            data=generate_clinical_report_v2(patient, result),
+            file_name=f"cdss_ska_bypass_{result.assessment_id[:8]}.txt",
+            mime="text/plain",
+        )
         return
 
-    # Options mapping dictionaries
-    sex_options = {'Pria': 1, 'Wanita': 0}
-    cp_options = {
-        'Typical Angina (Nyeri Dada Tipikal)': 0,
-        'Atypical Angina (Nyeri Dada Atipikal)': 1,
-        'Non-anginal Pain (Bukan Angina)': 2,
-        'Asymptomatic (Tanpa Gejala Nyeri)': 3
-    }
-    slope_options = {'Upsloping (Menaik)': 2, 'Flat (Datar)': 1, 'Downsloping (Menurun)': 0}
-    exang_options = {'Ya': 1, 'Tidak': 0}
-    ca_options = {'0': 0, '1': 1, '2': 2, '3': 3}
-    thal_options = {'Normal': 1, 'Fixed Defect (Cacat Permanen)': 2, 'Reversible Defect (Cacat Reversibel)': 3}
+    if not gate.eligible:
+        st.error(f"**Di Luar Cakupan ({gate.status}):** {gate.reason}")
+        if gate.routing_note:
+            st.info(f"**Jalur Rekomendasi:** {gate.routing_note}")
+        return
 
-    # Inisialisasi Session State untuk Profil Pasien
-    if 'profile_input' not in st.session_state:
-        st.session_state.profile_input = {
-            'age': 52, 'sex': 'Pria', 'cp': 'Atypical Angina (Nyeri Dada Atipikal)',
-            'thalach': 172, 'oldpeak': 0.2, 'slope': 'Upsloping (Menaik)',
-            'exang': 'Tidak', 'ca': '0', 'thal': 'Fixed Defect (Cacat Permanen)'
-        }
-
-    def apply_case_preset(profile: dict, label: str):
-        st.session_state.profile_input = profile
-        input_data = [
-            cp_options[profile['cp']], profile['thalach'], slope_options[profile['slope']],
-            profile['oldpeak'], exang_options[profile['exang']], ca_options[profile['ca']],
-            thal_options[profile['thal']], sex_options[profile['sex']], profile['age']
-        ]
-        pred = predict_heart_disease(input_data)
-        prob = predict_heart_disease_proba(input_data)
-        st.session_state.last_prediction = {
-            'prediction': pred,
-            'probability': prob,
-            'input_data': input_data,
-            'timestamp': datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
-            'patient_summary': {
-                'Usia': profile['age'],
-                'Gender': profile['sex'],
-                'Nyeri Dada': profile['cp'],
-                'Detak Max': f"{profile['thalach']} bpm",
-                'Depresi ST': f"{profile['oldpeak']} mm",
-                'Angina Olahraga': profile['exang'],
-                'Pembuluh Tersumbat': profile['ca'],
-                'Thallium Scan': profile['thal']
-            }
-        }
-        st.toast(f"{label} Berhasil Dimuat & Dianalisis!", icon="⚡")
-
-    # --- QUICK PRESET BUTTONS (1-CLICK RECRUITER DEMO) ---
-    st.subheader("⚡ Quick Case Presets (Contoh Kasus 1-Klik)")
-    p_col1, p_col2, p_col3 = st.columns(3)
-
-    with p_col1:
-        if st.button("🚨 Kasus A: Risiko Tinggi", use_container_width=True, help="Profil pasien dengan indikasi iskemia koroner terkonfirmasi (probabilitas risiko ~96.5%)"):
-            apply_case_preset({
-                'age': 52, 'sex': 'Pria', 'cp': 'Atypical Angina (Nyeri Dada Atipikal)',
-                'thalach': 172, 'oldpeak': 0.2, 'slope': 'Upsloping (Menaik)',
-                'exang': 'Tidak', 'ca': '0', 'thal': 'Fixed Defect (Cacat Permanen)'
-            }, "Kasus A: Risiko Tinggi (96.5%)")
-
-    with p_col2:
-        if st.button("💚 Kasus B: Risiko Rendah", use_container_width=True, help="Profil pasien dengan fisiologi stabil tanpa indikasi penyakit jantung (probabilitas risiko ~0.2%)"):
-            apply_case_preset({
-                'age': 58, 'sex': 'Pria', 'cp': 'Typical Angina (Nyeri Dada Tipikal)',
-                'thalach': 130, 'oldpeak': 2.4, 'slope': 'Flat (Datar)',
-                'exang': 'Ya', 'ca': '2', 'thal': 'Reversible Defect (Cacat Reversibel)'
-            }, "Kasus B: Risiko Rendah (0.2%)")
-
-    with p_col3:
-        if st.button("⚠️ Kasus C: Kasus Borderline", use_container_width=True, help="Profil pasien dengan parameter transisi di ambang batas 50% (probabilitas risiko ~47.3%)"):
-            apply_case_preset({
-                'age': 45, 'sex': 'Pria', 'cp': 'Typical Angina (Nyeri Dada Tipikal)',
-                'thalach': 148, 'oldpeak': 3.0, 'slope': 'Flat (Datar)',
-                'exang': 'Ya', 'ca': '0', 'thal': 'Fixed Defect (Cacat Permanen)'
-            }, "Kasus C: Borderline (47.3%)")
-
-    st.markdown("---")
-
-    # --- STRUCTURED MEDICAL INPUT FORM ---
-    with st.form("clinical_intake_form"):
-        col_sec1, col_sec2 = st.columns(2)
-
-        with col_sec1:
-            st.markdown("#### 👤 1. Profil Demografi & Gejala Angina")
-            current_age = st.session_state.profile_input['age']
-            age = st.slider('Usia Pasien (age)', 29, 77, current_age, help="Usia pasien dalam tahun.")
-
-            current_sex = st.session_state.profile_input['sex']
-            sex_idx = list(sex_options.keys()).index(current_sex) if current_sex in sex_options else 0
-            sex = st.radio('Jenis Kelamin (sex)', list(sex_options.keys()), index=sex_idx, horizontal=True)
-
-            current_cp = st.session_state.profile_input['cp']
-            cp_idx = list(cp_options.keys()).index(current_cp) if current_cp in cp_options else 0
-            cp = st.selectbox('Karakteristik Nyeri Dada (cp)', list(cp_options.keys()), index=cp_idx, help="Jenis nyeri dada klinis.")
-
-            current_thalach = st.session_state.profile_input['thalach']
-            thalach = st.slider('Detak Jantung Maksimal (thalach)', 71, 202, current_thalach, help="Detak puncak saat tes latihan (bpm).")
-
-            current_exang = st.session_state.profile_input['exang']
-            exang_idx = list(exang_options.keys()).index(current_exang) if current_exang in exang_options else 1
-            exang = st.selectbox('Nyeri Dada Akibat Olahraga (exang)', list(exang_options.keys()), index=exang_idx, help="Apakah angina timbul saat latihan fisik?")
-
-        with col_sec2:
-            st.markdown("#### 📈 2. Uji EKG & Diagnostik Laboratorium")
-            current_oldpeak = float(st.session_state.profile_input['oldpeak'])
-            oldpeak = st.slider('Depresi Segmen ST EKG (oldpeak)', 0.0, 6.2, current_oldpeak, step=0.1, help="Penurunan ST segmen saat latihan dibanding istirahat.")
-
-            current_slope = st.session_state.profile_input['slope']
-            slope_idx = list(slope_options.keys()).index(current_slope) if current_slope in slope_options else 0
-            slope = st.selectbox('Kemiringan Segmen ST (slope)', list(slope_options.keys()), index=slope_idx, help="Kemiringan segmen ST pada EKG.")
-
-            current_ca = st.session_state.profile_input['ca']
-            ca_idx = list(ca_options.keys()).index(current_ca) if current_ca in ca_options else 0
-            ca = st.selectbox('Pembuluh Darah Mayor Tersumbat (ca)', list(ca_options.keys()), index=ca_idx, help="Jumlah pembuluh darah utama (0-3) terfluoroskopi.")
-
-            current_thal = st.session_state.profile_input['thal']
-            thal_idx = list(thal_options.keys()).index(current_thal) if current_thal in thal_options else 0
-            thal = st.selectbox('Hasil Thallium Scan (thal)', list(thal_options.keys()), index=thal_idx, help="Status perfusi miokard Thallium.")
-
-        st.markdown("<br>", unsafe_allow_html=True)
-        submitted = st.form_submit_button("🔍 Jalankan Analisis & Skrining Kardiovaskular", type="primary", use_container_width=True)
-
-    # --- HASIL DIAGNOSIS JIKA SUBMITTED ---
-    if submitted:
-        input_data = [
-            cp_options[cp], thalach, slope_options[slope], oldpeak,
-            exang_options[exang], ca_options[ca], thal_options[thal],
-            sex_options[sex], age
-        ]
-
-        with st.spinner('Mengevaluasi parameter klinis dengan Random Forest model...'):
-            time.sleep(0.3)
-            prediction = predict_heart_disease(input_data)
-            probability = predict_heart_disease_proba(input_data)
-
-        # Simpan hasil terakhir di session state
-        st.session_state.last_prediction = {
-            'prediction': prediction,
-            'probability': probability,
-            'input_data': input_data,
-            'timestamp': datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
-            'patient_summary': {
-                'Usia': age,
-                'Gender': sex,
-                'Nyeri Dada': cp,
-                'Detak Max': f"{thalach} bpm",
-                'Depresi ST': f"{oldpeak} mm",
-                'Angina Olahraga': exang,
-                'Pembuluh Tersumbat': ca,
-                'Thallium Scan': thal
-            }
-        }
-
-    # Render Hasil jika sudah ada prediksi
-    if 'last_prediction' in st.session_state:
-        pred_res = st.session_state.last_prediction
-        prediction = pred_res['prediction']
-        probability = pred_res['probability']
-        input_data = pred_res['input_data']
-
-        st.markdown("---")
-        st.subheader("📋 Ringkasan Hasil Diagnosis & Stratifikasi Risiko")
-
-        col_gauge, col_verdict = st.columns([1.2, 1])
-
-        with col_gauge:
-            fig_gauge = plot_risk_gauge(probability)
-            st.plotly_chart(fig_gauge, use_container_width=True)
-
-        with col_verdict:
-            st.markdown("<br>", unsafe_allow_html=True)
-            if prediction == 1:
-                st.markdown("""
-                <div style="border-left: 5px solid #DC2626; background-color: rgba(220, 38, 38, 0.12); padding: 18px; border-radius: 8px;">
-                    <h3 style="color: #EF4444; margin: 0 0 8px 0;">💔 Indikasi Risiko Tinggi Kardiovaskular</h3>
-                    <p style="margin: 0; font-size: 0.95rem;">
-                        Model mengidentifikasi pola biomarker klinis yang mengindikasikan adanya iskemia atau abnormalitas perfusi arteri koroner. 
-                        Disarankan untuk melakukan pemeriksaan lanjutan (Treadmill Test / Angiografi).
-                    </p>
+    # Critical warnings & OOD alerts (no silent clipping)
+    for w in gate.warnings:
+        if w.code == "SEVERE_HTN_ALERT":
+            st.markdown(
+                f"""
+                <div class="severe-htn-banner">
+                    <strong>⚠️ PERINGATAN HIPERTENSI BERAT ({w.code})</strong><br/>
+                    {w.message}
                 </div>
-                """, unsafe_allow_html=True)
-            else:
-                st.markdown("""
-                <div style="border-left: 5px solid #059669; background-color: rgba(5, 150, 105, 0.12); padding: 18px; border-radius: 8px;">
-                    <h3 style="color: #10B981; margin: 0 0 8px 0;">❤️ Estimasi Risiko Rendah / Normal</h3>
-                    <p style="margin: 0; font-size: 0.95rem;">
-                        Parameter klinis pasien berada dalam rentang toleransi fisiologis normal. Pertahankan pola hidup sehat dan kontrol rutin berkala.
-                    </p>
-                </div>
-                """, unsafe_allow_html=True)
-
-            st.markdown(f"**Keyakinan Model:** `{max(probability, 1 - probability) * 100:.1f}%` • **Algoritma:** `Random Forest (Tuned)`")
-
-        # --- EXPLAINABLE AI (SHAP) PLOTLY CHART ---
-        st.markdown("---")
-        st.subheader("🔍 Explainable AI (XAI): Kontribusi Faktor Risiko Pasien (SHAP)")
-        st.write("Grafik interaktif ini menguraikan seberapa besar setiap parameter medis mendorong (**merah / meningkatkan risiko**) atau melindungi (**hijau / menurunkan risiko**) hasil diagnosis pasien ini.")
-
-        try:
-            fig_shap = plot_shap_summary(model, scaler, input_data, feature_names)
-            if fig_shap:
-                st.plotly_chart(fig_shap, use_container_width=True)
-        except Exception as e:
-            st.warning(f"Visualisasi SHAP tidak dapat dimuat: {e}")
-
-        # --- AI ADVISOR & CLINICAL GUIDELINE ---
-        st.markdown("---")
-        st.subheader("💡 Rekomendasi Medis & Konsultasi Gaya Hidup")
-
-        with st.spinner("Menghubungkan ke Clinical AI Advisor..."):
-            rec_text = cached_lifestyle_recommendation(
-                pred_res['patient_summary']['Usia'],
-                sex_options[pred_res['patient_summary']['Gender']],
-                int(pred_res['patient_summary']['Detak Max'].replace(' bpm', '')),
-                pred_res['patient_summary']['Nyeri Dada'],
-                prediction
+                """,
+                unsafe_allow_html=True,
             )
-            with st.container(border=True):
-                st.markdown(rec_text)
+        else:
+            st.warning(f"[{w.code}] {w.message}")
 
-        # --- EXPORT REPORT BUTTON ---
-        st.markdown("<br>", unsafe_allow_html=True)
-        report_content = generate_clinical_report(pred_res, prediction, probability, rec_text)
+    if result.ood_warnings:
+        with st.expander(f"Catatan Rentang Kalibrasi & OOD ({len(result.ood_warnings)} item — tanpa silent clipping)", expanded=False):
+            for w in result.ood_warnings:
+                st.write(f"- **[{w.severity.upper()}] `{w.code}`**: {w.message}")
+
+    # Panel A: Deterministic Total CVD Baselines
+    st.subheader("A. Total CVD 10 Tahun (Fatal + Non-Fatal — Persamaan Deterministik)")
+    primary_total = _primary_total_cvd_pct(result)
+    col_g, col_r = st.columns([1, 1.3])
+    with col_g:
+        if primary_total:
+            st.plotly_chart(
+                plot_risk_gauge_v2(primary_total[1], title=f"Utama: {primary_total[0]} (%)"),
+                use_container_width=True,
+            )
+        else:
+            jakvas = next((e for e in result.baseline_estimates if e.engine == "JAKVAS" and e.applicable), None)
+            if jakvas and jakvas.score_raw is not None:
+                st.metric("Skor JAKVAS (MONICA Jakarta)", f"{jakvas.score_raw:.0f} poin", f"Kategori: {jakvas.risk_category}")
+            else:
+                st.info("Tidak ada persamaan persentase aktif pada rentang usia ini; pertimbangkan uji lab Tier 2.")
+    with col_r:
+        fig_reg = plot_regional_comparison(result.baseline_estimates)
+        if fig_reg.data and len(fig_reg.data[0].x) > 0:
+            st.plotly_chart(fig_reg, use_container_width=True)
+        else:
+            st.info("Grafik rentang regional tersedia untuk usia 40–74 tahun.")
+
+    bl_rows = [
+        {
+            "Engine": e.engine,
+            "Varian": e.variant,
+            "Region": e.region,
+            "Horizon (th)": e.horizon_years,
+            "Outcome": e.outcome,
+            "Estimasi": f"{e.risk_pct:.2f}%" if e.risk_pct is not None else (f"Skor {e.score_raw:.0f}" if e.score_raw is not None else "N/A"),
+            "Kategori": e.risk_category or "-",
+            "Aktif": "Ya" if e.applicable else "Tidak",
+            "Kalibrasi": "Di rentang" if e.in_calibration_range else "Ekstrapolasi / OOS",
+        }
+        for e in result.baseline_estimates
+    ]
+    st.dataframe(pd.DataFrame(bl_rows), use_container_width=True, hide_index=True)
+
+    # Panel B: NHANES Fatal CVD ML + Probability-Space SHAP
+    st.divider()
+    st.subheader("B. 10-Year Fatal CVD Mortality Risk (NHANES ML — BUKAN Total CVD)")
+    if result.ml_fatal_risk is not None:
+        ml = result.ml_fatal_risk
+        c_m1, c_m2 = st.columns([1, 1.5])
+        with c_m1:
+            st.metric(
+                label=ml.outcome_label,
+                value=f"{ml.risk_pct:.2f}%",
+                delta=f"Band: {ml.risk_band} • {ml.model_name}",
+            )
+            st.caption(ml.calibration_note)
+        with c_m2:
+            pipe = RESOURCES.tier_models.get(result.tier)
+            tier_meta = MODEL_CARD.get("tiers", {}).get(result.tier, {})
+            if pipe is not None and tier_meta:
+                try:
+                    feat_cols = list(tier_meta["feature_columns"])
+                    x_df = _patient_to_ml_dataframe(patient, feat_cols)
+                    explainer = load_shap_explainer(pipe)
+                    base_rate = (
+                        DATASET_CARD.get("uncensored_1999_2008_subcohort", {}).get("fatal_cvd_10yr_rate_pct", 2.37) / 100.0
+                    )
+                    shap_map = compute_shap_fatal_cvd(
+                        pipe, explainer, x_df, feat_cols, ml.risk_pct / 100.0, base_rate=base_rate
+                    )
+                    st.plotly_chart(plot_shap_fatal_cvd(shap_map), use_container_width=True)
+                except Exception as exc:
+                    st.caption(f"Atribusi SHAP tidak tersedia pada runtime ini ({type(exc).__name__}).")
+    else:
+        st.info("Model ML Fatal CVD belum dimuat.")
+
+    # Panel C: What-If Simulator
+    st.divider()
+    st.subheader("C. Simulator Intervensi Termodifikasi (What-If Deterministik)")
+    if result.what_if_scenarios:
+        st.plotly_chart(plot_what_if_bars(result.what_if_scenarios), use_container_width=True)
+        wi_df = pd.DataFrame(
+            [
+                {
+                    "Intervensi": s.label,
+                    "Engine": s.engine_used,
+                    "Baseline": s.baseline_risk_pct,
+                    "Proyeksi": s.projected_risk_pct,
+                    "Penurunan Absolut": s.abs_reduction_pct,
+                    "Penurunan Relatif (%)": s.rel_reduction_pct,
+                }
+                for s in result.what_if_scenarios
+            ]
+        )
+        st.dataframe(wi_df, use_container_width=True, hide_index=True)
+    else:
+        st.info("Tidak ada faktor modifikasi utama yang berada di atas target optimal.")
+
+    # Panel D: Cited Clinical Advisory
+    st.divider()
+    st.subheader("D. Rekomendasi Pedoman Bersitasi (Hybrid RAG + Gemini 3.8 Flash / Fallback)")
+    adv = result.advisory or {}
+    if adv:
+        src_badge = "badge-success" if adv.get("source") == "gemini" else "badge-info"
+        st.markdown(
+            f'<span class="badge-pill {src_badge}">Sumber: {adv.get("source")} ({adv.get("model_name")})</span> '
+            f'<span class="badge-pill badge-warning">Sitasi Terverifikasi: {adv.get("citations_verified")}</span>',
+            unsafe_allow_html=True,
+        )
+        st.markdown(f"**Ringkasan:** {adv.get('summary', '')}")
+        st.markdown(f"**Jadwal Tindak Lanjut:** {adv.get('follow_up_timeline', '')}")
+        if adv.get("abstention_note"):
+            st.caption(f"Catatan Sistem: {adv['abstention_note']}")
+        if adv.get("contraindication_flags"):
+            st.error("**Kontraindikasi Aktif:** " + ", ".join(adv["contraindication_flags"]))
+
+        for rec in adv.get("guideline_recommendations", []):
+            st.markdown(
+                f"""
+                <div class="action-callout">
+                    <strong>[{rec['citation_id']}] {rec['title']}</strong>
+                    <em>(Class {rec['rec_class']} • LOE {rec['evidence_level']})</em><br/>
+                    {rec['recommendation']}
+                </div>
+                """,
+                unsafe_allow_html=True,
+            )
+
+        if adv.get("red_flag_reminders"):
+            with st.expander("Pengingat Tanda Bahaya untuk Edukasi Pasien", expanded=False):
+                for rf in adv["red_flag_reminders"]:
+                    st.write(f"- {rf}")
+
+    # Panel E: HITL Confirmation / Override & Exports
+    st.divider()
+    st.subheader("E. Konfirmasi Klinisi (HITL) & Ekspor Laporan")
+    exp_col1, exp_col2 = st.columns(2)
+    with exp_col1:
         st.download_button(
-            label="📄 Unduh Ringkasan Laporan Klinis Pasien (.txt)",
-            data=report_content,
-            file_name=f"Laporan_Skrining_Jantung_{datetime.now().strftime('%Y%m%d_%H%M%S')}.txt",
+            "📄 Unduh Ringkasan Klinis (.txt Bersih)",
+            data=generate_clinical_report_v2(patient, result),
+            file_name=f"cdss_v2_report_{result.assessment_id[:8]}.txt",
             mime="text/plain",
-            use_container_width=True
+            use_container_width=True,
+        )
+    with exp_col2:
+        st.download_button(
+            "🔗 Unduh SATUSEHAT FHIR R4 RiskAssessment (.json)",
+            data=generate_fhir_report_json(result),
+            file_name=f"satusehat_risk_assessment_{result.assessment_id[:8]}.json",
+            mime="application/json",
+            use_container_width=True,
         )
 
+    with st.form(key=f"hitl_form_{result.assessment_id}"):
+        clinician_id = st.text_input("ID Klinisi (akan dipseudonimisasi SHA-256 sebelum disimpan)", value="DR-FKTP-001")
+        decision = st.radio("Keputusan Dokter:", ["confirmed", "overridden"], horizontal=True)
+        override_reason = st.text_input("Alasan Override (wajib bila overridden)", value="")
+        if st.form_submit_button("Simpan Audit Keputusan HITL"):
+            AuditLogger().log_clinician_decision(
+                assessment_id=result.assessment_id,
+                clinician_id=clinician_id,
+                decision=decision,  # type: ignore[arg-type]
+                override_reason=override_reason or None,
+            )
+            st.success("Keputusan klinisi tercatat secara aman (zero-PII JSONL AuditEvent).")
 
-# --- PAGE 3: EKSPLORASI DATA & EVALUASI MODEL ---
-def page_eda_dan_evaluasi():
-    render_system_banner()
 
-    st.title("📊 Eksplorasi Data (EDA) & Evaluasi Multi-Model")
-    st.markdown("Transparansi metrik evaluasi model, perbandingan 4 keluarga algoritma di MLflow, dan eksplorasi data klinis interaktif.")
-    st.divider()
+def page_cockpit() -> None:
+    render_system_banner(MODEL_CARD)
+    st.title("🩺 Cockpit Skrining Pasien (T₀)")
 
-    tab1, tab2, tab3 = st.tabs([
-        "🏆 Evaluasi & Perbandingan Model (MLflow)",
-        "📈 Feature Importance (MDI vs SHAP)",
-        "🔬 Eksplorasi Pola Medis (Interactive EDA)"
-    ])
+    preset_name = st.selectbox("Pilih Preset Kasus Klinis Terkalibrasi:", list(PRESETS.keys()), index=0)
+    preset = PRESETS[preset_name]
 
-    with tab1:
-        st.subheader("1. Perbandingan Model Kandidat (Stratified 5-Fold CV & Test Set)")
-        st.markdown("""
-        Evaluasi mencakup 4 keluarga algoritma yang dilacak secara otomatis di **MLflow**:
-        *Linear Model* (Logistic Regression), *Tree Model* (Decision Tree), *Neural Network* (MLP), dan *Ensemble Learning* (Random Forest Tuned).
-        """)
+    with st.expander("Import Opsional SATUSEHAT FHIR R4 Bundle JSON", expanded=False):
+        fhir_text = st.text_area("Tempel JSON FHIR R4 Bundle (opsional):", height=120)
+        if st.button("Validasi & Muat FHIR Bundle") and fhir_text.strip():
+            try:
+                bundle = json.loads(fhir_text)
+                flags_f, elig_f, pat_f = from_fhir_bundle(bundle)
+                result_f = assess_patient(flags_f, elig_f, pat_f)
+                st.session_state["last_patient"] = pat_f
+                st.session_state["last_result"] = result_f
+                st.success("FHIR Bundle valid dan asesmen selesai dijalankan.")
+            except Exception as exc:
+                st.error(f"Gagal memvalidasi FHIR Bundle: {exc}")
 
-        if artifacts and "model_comparison" in artifacts:
-            df_comp = artifacts["model_comparison"]
-            st.dataframe(df_comp, use_container_width=True, hide_index=True)
+    # Step 0: Hard Acute Red-Flag & Eligibility Gate
+    st.subheader("Langkah 0 — Checklist Red-Flag SKA & Eligibilitas")
+    rf1, rf2, rf3, rf4, rf5 = st.columns(5)
+    acute_pain = rf1.checkbox("Nyeri dada akut >15 mnt", value=bool(preset.get("acute_chest_pain_gt_15m", False)))
+    dyspnea = rf2.checkbox("Sesak saat istirahat", value=False)
+    diaphoresis = rf3.checkbox("Keringat dingin", value=False)
+    syncope = rf4.checkbox("Sinkop", value=False)
+    instability = rf5.checkbox("Hemodinamik tidak stabil", value=False)
 
-            fig_comp = plot_model_comparison(df_comp)
-            st.plotly_chart(fig_comp, use_container_width=True)
+    el1, el2, el3, el4 = st.columns(4)
+    prior_cvd = el1.checkbox("Riwayat CVD / PJK / Stroke", value=False)
+    chronic_cp = el2.checkbox("Nyeri dada kronik stabil", value=False)
+    pregnant = el3.checkbox("Sedang hamil", value=False)
+    congenital = el4.checkbox("Kongenital / katup berat", value=False)
 
-        st.divider()
+    acute_flags = AcuteSymptomFlags(
+        acute_chest_pain_gt_15m=acute_pain,
+        dyspnea_at_rest=dyspnea,
+        diaphoresis=diaphoresis,
+        syncope=syncope,
+        hemodynamic_instability=instability,
+    )
+    eligibility = EligibilityContext(
+        prior_cvd_history=prior_cvd,
+        chronic_stable_chest_pain=chronic_cp,
+        is_pregnant=pregnant,
+        congenital_or_severe_valvular_hd=congenital,
+    )
 
-        st.subheader("2. Evaluasi Diagnostik: Confusion Matrix & Kurva ROC Interaktif")
-        col_cm, col_roc = st.columns(2)
+    if acute_flags.has_red_flag:
+        # Hard safety bypass: hide calculator inputs completely
+        dummy_pat = Tier1PatientInput(
+            age_years=int(preset.get("age_years", 50)),
+            sex=preset.get("sex", "male"),
+            sbp_mmhg=float(preset.get("sbp_mmhg", 130.0)),
+            dbp_mmhg=float(preset.get("dbp_mmhg", 80.0)),
+            bmi_kg_m2=float(preset.get("bmi_kg_m2", 25.0)),
+            smoking_status=preset.get("smoking_status", "never"),
+            diabetes_hx=bool(preset.get("diabetes_hx", False)),
+        )
+        bypass_res = assess_patient(acute_flags, eligibility, dummy_pat, allow_live_llm=False)
+        _render_assessment_panels(dummy_pat, bypass_res)
+        return
 
-        if artifacts and "test_eval" in artifacts:
-            eval_data = artifacts["test_eval"]
-            cm = eval_data["confusion_matrix"]
+    default_mode_idx = 1 if preset.get("mode") == "Tier 2 (Lab-Enhanced)" else 0
+    mode_choice = st.radio(
+        "Pilih Mode Input:",
+        ["Tier 1 (Lab-Free)", "Tier 2 (Lab-Enhanced)"],
+        index=default_mode_idx,
+        horizontal=True,
+    )
 
-            with col_cm:
-                st.markdown("**Confusion Matrix (Holdout Test Set)**")
-                fig_cm = plot_confusion_matrix(cm)
-                st.plotly_chart(fig_cm, use_container_width=True)
-                st.caption("📌 **Prioritas Klinis**: Menekan False Negative (pasien sakit lolos) adalah target primer untuk mencegah serangan jantung tanpa penanganan.")
+    with st.form("screening_form_v2"):
+        st.markdown("#### Data Klinis Inti (T₀)")
+        c1, c2, c3, c4 = st.columns(4)
+        age_years = int(c1.number_input("Usia (tahun)", min_value=18, max_value=100, value=int(preset.get("age_years", 50))))
+        sex = c2.selectbox("Jenis Kelamin", ["female", "male"], index=0 if preset.get("sex", "male") == "female" else 1)
+        sbp_mmhg = float(c3.number_input("Tekanan Sistolik (mmHg)", min_value=70.0, max_value=260.0, value=float(preset.get("sbp_mmhg", 135.0))))
+        dbp_mmhg = float(c4.number_input("Tekanan Diastolik (mmHg)", min_value=40.0, max_value=160.0, value=float(preset.get("dbp_mmhg", 85.0))))
 
-            with col_roc:
-                roc_val = eval_data.get('roc_auc', 0.898)
-                st.markdown(f"**Receiver Operating Characteristic (ROC Curve) - AUC: {roc_val:.3f}**")
-                fig_roc = plot_roc_curve(eval_data["fpr"], eval_data["tpr"], roc_val)
-                st.plotly_chart(fig_roc, use_container_width=True)
-                st.caption("Nilai AUC mendekati 0.90 menunjukkan kemampuan diskriminasi kelas yang luar biasa.")
+        c5, c6, c7, c8 = st.columns(4)
+        bmi_kg_m2 = float(c5.number_input("IMT (kg/m²)", min_value=14.0, max_value=60.0, value=float(preset.get("bmi_kg_m2", 25.5))))
+        waist_cm = float(c6.number_input("Lingkar Perut (cm, 0 = kosong)", min_value=0.0, max_value=180.0, value=float(preset.get("waist_cm", 88.0))))
+        smk_opts = ["never", "former", "current"]
+        smoking_status = c7.selectbox("Status Merokok", smk_opts, index=smk_opts.index(preset.get("smoking_status", "never")))
+        act_opts = ["sedentary", "low", "moderate", "high"]
+        physical_activity = c8.selectbox("Aktivitas Fisik", act_opts, index=act_opts.index(preset.get("physical_activity", "moderate")))
 
-    with tab2:
-        st.subheader("Analisis Pentingnya Fitur (Random Forest MDI Gini vs SHAP)")
-        st.markdown("""
-        Dua perspektif interpretasi fitur:
-        - **Gini Importance (MDI)**: Menghitung seberapa efektif pemisahan node pohon keputusan di seluruh ensemble Random Forest.
-        - **SHAP Summary**: Menghitung kontribusi marjinal berbasis teori permainan (*cooperative game theory*).
-        """)
+        c9, c10, c11 = st.columns(3)
+        diabetes_hx = c9.checkbox("Riwayat Diabetes Melitus", value=bool(preset.get("diabetes_hx", False)))
+        bp_meds = c10.checkbox("Mengonsumsi Obat Antihipertensi", value=bool(preset.get("bp_meds", False)))
+        family_hx = c11.checkbox("Riwayat Keluarga PJK Dini (<50 th)", value=False)
 
-        if artifacts and "feature_importance" in artifacts:
-            df_feat = artifacts["feature_importance"]
-            fig_fi = plot_feature_importance(df_feat)
-            st.plotly_chart(fig_fi, use_container_width=True)
+        total_chol = hdl_chol = egfr_val = creat_val = hba1c_val = uacr_val = 0.0
+        statin_use = False
+        if mode_choice == "Tier 2 (Lab-Enhanced)":
+            st.markdown("#### Parameter Laboratorium (Tier 2 — Full-MEC)")
+            l1, l2, l3, l4 = st.columns(4)
+            total_chol = float(l1.number_input("Kolesterol Total (mg/dL)", min_value=80.0, max_value=500.0, value=float(preset.get("total_chol_mg_dl", 210.0))))
+            hdl_chol = float(l2.number_input("HDL-C (mg/dL)", min_value=15.0, max_value=150.0, value=float(preset.get("hdl_chol_mg_dl", 48.0))))
+            egfr_val = float(l3.number_input("eGFR CKD-EPI 2021 (0 = hitung dari kreatinin)", min_value=0.0, max_value=180.0, value=float(preset.get("egfr_ckdepi2021", 90.0))))
+            creat_val = float(l4.number_input("Kreatinin Serum (mg/dL, opsional)", min_value=0.0, max_value=15.0, value=0.9))
 
-            st.markdown("""
-            **Temuan Utama Interpretasi Klinis**:
-            1. **`cp` (Nyeri Dada)** & **`thalach` (Detak Jantung Puncak)**: Dua indikator fungsional paling dominan dalam membedakan ada/tidaknya iskemia koroner.
-            2. **`oldpeak` & `ca`**: Dua parameter penanda fisik anatomis yang mengonfirmasi adanya kerusakan segmen EKG dan penyumbatan pembuluh darah mayor.
-            """)
+            l5, l6, l7 = st.columns(3)
+            hba1c_val = float(l5.number_input("HbA1c (%, 0 = tidak tersedia)", min_value=0.0, max_value=18.0, value=float(preset.get("hba1c_pct", 0.0))))
+            uacr_val = float(l6.number_input("UACR (mg/g, 0 = tidak tersedia)", min_value=0.0, max_value=26000.0, value=float(preset.get("uacr_mg_g", 0.0))))
+            statin_use = l7.checkbox("Mengonsumsi Statin", value=bool(preset.get("statin_use", False)))
 
-    with tab3:
-        st.subheader("Eksplorasi Pola Medis Interaktif (EDA)")
+        submitted = st.form_submit_button("🔍 Jalankan Stratifikasi Risiko CDSS v2.0", type="primary", use_container_width=True)
+
+    if submitted:
         try:
-            csv_path = DATA_PATH if os.path.exists(DATA_PATH) else "heart.csv"
-            df_raw = pd.read_csv(csv_path).drop_duplicates()
-            df_raw['Status'] = df_raw['target'].map({0: 'Normal / Sehat (0)', 1: 'Penyakit Jantung (1)'})
+            common: dict[str, Any] = {
+                "age_years": age_years,
+                "sex": sex,
+                "sbp_mmhg": sbp_mmhg,
+                "dbp_mmhg": dbp_mmhg,
+                "bmi_kg_m2": bmi_kg_m2,
+                "waist_cm": waist_cm if waist_cm > 0 else None,
+                "smoking_status": smoking_status,
+                "diabetes_hx": diabetes_hx,
+                "bp_meds": bp_meds,
+                "physical_activity": physical_activity,
+                "family_hx_early_cvd": family_hx,
+            }
+            if mode_choice == "Tier 2 (Lab-Enhanced)":
+                patient: Tier1PatientInput | Tier2PatientInput = Tier2PatientInput(
+                    **common,
+                    total_chol_mg_dl=total_chol,
+                    hdl_chol_mg_dl=hdl_chol,
+                    statin_use=statin_use,
+                    egfr_ckdepi2021=egfr_val if egfr_val > 0 else None,
+                    creatinine_mg_dl=creat_val if (egfr_val <= 0 and creat_val > 0) else None,
+                    hba1c_pct=hba1c_val if hba1c_val > 0 else None,
+                    uacr_mg_g=uacr_val if uacr_val > 0 else None,
+                )
+            else:
+                patient = Tier1PatientInput(**common)
 
-            eda_col1, eda_col2 = st.columns(2)
+            result = assess_patient(acute_flags, eligibility, patient)
+            st.session_state["last_patient"] = patient
+            st.session_state["last_result"] = result
+        except Exception as exc:
+            st.error(f"Validasi input gagal: {exc}")
 
-            with eda_col1:
-                st.markdown("**Distribusi Usia vs Detak Jantung Maksimal (`thalach`)**")
-                fig_scatter = plot_eda_scatter(df_raw)
-                st.plotly_chart(fig_scatter, use_container_width=True)
-                st.caption("Kelompok usia 40-60 dengan detak jantung maksimal tinggi cenderung memiliki prevalensi terdiagnosis lebih tinggi saat tes stres.")
-
-            with eda_col2:
-                st.markdown("**Proporsi Penyakit Berdasarkan Nyeri Dada Saat Olahraga (`exang`)**")
-                fig_bar = plot_eda_bar(df_raw)
-                st.plotly_chart(fig_bar, use_container_width=True)
-                st.caption("Adanya angina yang dipicu aktivitas fisik berkolerasi signifikan dengan abnormalitas koroner.")
-        except Exception as e:
-            st.warning(f"Visualisasi EDA tidak dapat dimuat: {e}")
-
-
-# --- PAGE 4: METODOLOGI & ARSITEKTUR ---
-def page_detail_proyek():
-    render_system_banner()
-
-    st.title("📚 Metodologi & Arsitektur Sistem")
-    st.markdown("Dokumentasi teknis pipeline data science, pemodelan, dan pertimbangan keselamatan medis.")
-    st.divider()
-
-    st.header("1. Arsitektur End-to-End Pipeline")
-    st.markdown("""
-    ```mermaid
-    graph TD;
-        A[Raw Data: UCI Heart Disease 1025 baris] --> B[src/data: Deduplikasi 288 baris & Filter IQR];
-        B --> C[src/features: StandardScaler & 5-Fold Stratified Split];
-        C --> D[src/models: Multi-Model Training LR, DT, MLP, RF];
-        D <--> E[(MLflow Tracking: Runs, Hyperparams & Metrics)];
-        D --> F[Serialized Artifacts: Model, Scaler, Evaluasi];
-        F --> G[Streamlit Web Application];
-        G --> H[SHAP Explainability Engine];
-        G --> I[Google Gemini API + Clinical Fallback];
-        G --> J[Plotly Interactive Visualizations];
-    ```
-    """)
-    st.divider()
-
-    st.header("2. Analisis Biaya Klinis: False Negative vs False Positive")
-    st.markdown("""
-    Dalam evaluasi Machine Learning untuk pelayanan kesehatan:
-    - **False Negative (Tipe II Error)**: Pasien sakit diprediksi sehat. Ini merupakan risiko paling fatal karena pasien tidak mendapatkan penanganan dini yang dapat berujung pada infark miokard akut. Oleh karena itu, metrik **Recall / Sensitivitas** sangat diprioritaskan.
-    - **False Positive (Tipe I Error)**: Pasien sehat diprediksi sakit. Konsekuensinya adalah pemeriksaan medis lanjutan yang menimbulkan biaya dan kecemasan, namun tidak membahayakan nyawa.
-    - **Model Terpilih**: Random Forest tuned mencapai keseimbangan optimal dengan **Recall 82.4%**, **Precision 87.5%**, dan **AUC-ROC 0.898**.
-    """)
+    if "last_result" in st.session_state and "last_patient" in st.session_state:
+        st.divider()
+        _render_assessment_panels(st.session_state["last_patient"], st.session_state["last_result"])
 
 
-# --- PAGE 5: TENTANG PENGEMBANG ---
-def page_tentang_saya():
-    render_system_banner()
+def page_tripod() -> None:
+    render_system_banner(MODEL_CARD)
+    st.title("📊 Evaluasi TRIPOD+AI (2024) & Fairness Audit")
+    st.caption(MODEL_CARD.get("outcome_label", "10-Year Fatal CVD Mortality Risk"))
 
-    st.title("👤 Profil Pengembang")
-    st.markdown("""
-    Halo! Saya **Arfi Adi Nugroho**, mahasiswa Data Science dari Politeknik Elektronika Negeri Surabaya (PENS).
-    Saya berfokus pada pengembangan sistem Machine Learning yang *production-ready*, terukur (*scalable*), transparan (*explainable*), dan berorientasi pada dampak nyata.
+    tiers = MODEL_CARD.get("tiers", {})
+    if not tiers:
+        st.warning("artifacts/model_card.json belum tersedia.")
+        return
 
-    ### 📬 Kontak & Portofolio:
-    - **LinkedIn**: [Arfi Adi Nugroho](https://www.linkedin.com/in/arfi-adi-nugroho-58b0a7263)
-    - **GitHub**: [github.com/Arfiadi](https://github.com/Arfiadi)
-    - **Email**: arfiadi13@gmail.com
-    """)
+    tier_choice = st.radio("Pilih Model:", ["tier2", "tier1"], format_func=lambda t: "Tier 2 (Lab-Enhanced)" if t == "tier2" else "Tier 1 (Lab-Free)", horizontal=True)
+    rep = tiers[tier_choice]
+    ho = rep["temporal_holdout_2007_2010"]
+    disc = ho["discrimination"]
+    cal = ho["calibration"]
+
+    k1, k2, k3, k4 = st.columns(4)
+    k1.metric("AUROC (2007–2010)", f"{disc['auroc']:.4f}", f"95% CI {disc['auroc_ci95']}")
+    k2.metric("AUPRC", f"{disc['auprc']:.4f}", f"95% CI {disc['auprc_ci95']}")
+    k3.metric("O:E / Slope", f"{cal['oe_ratio']:.3f} / {cal['calibration_slope']:.3f}", f"ICI {cal['ici']:.4f}")
+    k4.metric("Brier Score", f"{cal['brier_score']:.5f}", f"vs Null {ho['brier_baseline_null']:.5f}")
+
+    c_l, c_r = st.columns(2)
+    with c_l:
+        st.plotly_chart(plot_calibration_loess(cal["loess_curve"], tier_choice.upper()), use_container_width=True)
+    with c_r:
+        st.plotly_chart(plot_decision_curve(ho["decision_curve"], tier_choice.upper()), use_container_width=True)
+
+    st.subheader("Perbandingan Kandidat Algoritma (Temporal Holdout 2007–2010)")
+    cand_df = pd.DataFrame.from_dict(rep["candidate_comparison_temporal_2007_2010"], orient="index").reset_index().rename(columns={"index": "Kandidat"})
+    st.dataframe(cand_df, use_container_width=True, hide_index=True)
+
+    if rep.get("head_to_head_vs_prevent") and rep["head_to_head_vs_prevent"].get("available"):
+        h2h = rep["head_to_head_vs_prevent"]
+        st.subheader("Head-to-Head vs AHA PREVENT (Subkohort Tier 2)")
+        st.dataframe(
+            pd.DataFrame(
+                [
+                    {"Model": "NHANES ML (10-Yr Fatal CVD ONLY)", **h2h["ml_fatal_cvd"]},
+                    {"Model": "AHA PREVENT Base (10-Yr Total CVD)", **h2h["aha_prevent_base_total_cvd"]},
+                ]
+            ),
+            use_container_width=True,
+            hide_index=True,
+        )
+        st.caption(h2h["semantic_note"])
+
+    st.subheader("Disaggregated Fairness Audit (Sex, Strata Usia & Etnis)")
+    st.dataframe(build_fairness_dataframe(rep["fairness_disaggregated"]), use_container_width=True, hide_index=True)
+    asian = rep.get("nh_asian_2011_2018_evaluation", {})
+    st.info(
+        f"**Sub-grup Non-Hispanic Asian (NHANES 2011–2018):** N = {asian.get('n_rows', 0)}, "
+        f"fatal CVD events = {asian.get('fatal_cvd_events', 0)}, "
+        f"survival C-index = **{asian.get('survival_c_index')}**. {asian.get('note', '')}"
+    )
+
+    dac3 = DATASET_CARD.get("dac3_directionality_audit", {})
+    if dac3:
+        st.subheader(f"Audit Arah Fisiologis DAC-3 — Status: {'PASS' if dac3.get('passed') else 'FAIL'}")
+        dac_df = pd.DataFrame.from_dict(dac3.get("checks", {}), orient="index").reset_index().rename(columns={"index": "Fitur"})
+        st.dataframe(dac_df, use_container_width=True, hide_index=True)
 
 
-# --- NAVIGASI SIDEBAR ---
-st.sidebar.title("🫀 Navigasi")
-page_options = {
-    "Home / Overview": page_home,
-    "Form Skrining Pasien": page_prediksi,
-    "Eksplorasi Data & Evaluasi": page_eda_dan_evaluasi,
-    "Metodologi & Arsitektur": page_detail_proyek,
-    "Tentang Pengembang": page_tentang_saya
+def page_architecture() -> None:
+    render_system_banner(MODEL_CARD)
+    st.title("🏗️ Arsitektur, Privasi (UU PDP) & Standar SATUSEHAT")
+
+    st.subheader("Arsitektur 5 Lapis (Decoupled Core)")
+    layers = [
+        ("Layer 0", "Eligibility, Acute Red-Flag Bypass & OOD Gate", "src/core/gates.py • src/core/ood.py — hard bypass SKA (Kepmenkes 876/2026), eksklusi WHO ICD-10 (2010), peringatan HTN berat tanpa silent clipping."),
+        ("Layer 1A", "Deterministic Clinical Baselines (Total CVD 10-Th)", "src/baselines/ — AHA PREVENT (Oct 2026 erratum), ESC SCORE2-AP Very High-Risk (ID), WHO 2019 SEA, JAKVAS (Kusmana 2002), CKD-EPI 2021."),
+        ("Layer 1B", "Calibrated Competing-Risk ML (Fatal CVD Only)", "src/models/ — IPCW HistGradientBoosting monotonik (skops, nol pickle) pada NHANES 1999–2018 + NCHS 2019 LMF."),
+        ("Layer 2", "Exact What-If Simulator & Probability-Space SHAP", "src/baselines/router.py • src/ui/components.py — simulasi penurunan absolut & atribusi faktor pendorong."),
+        ("Layer 3–4", "Hybrid RAG + Gemini 3.8 Flash + SATUSEHAT FHIR R4 + AuditEvent", "src/rag/ • src/services/ — BM25+TF-IDF, header x-goog-api-key, Zero-PII (UU PDP Ps. 56), FHIR RiskAssessment (UTC+00, 1 ICD-10/Condition)."),
+    ]
+    for badge, title, desc in layers:
+        st.markdown(
+            f'<div class="clinical-card"><span class="badge-pill badge-info">{badge}</span> <strong>{title}</strong><br/><small>{desc}</small></div>',
+            unsafe_allow_html=True,
+        )
+
+    st.subheader("Kontrak Terminologi SATUSEHAT HL7 FHIR R4")
+    st.dataframe(
+        pd.DataFrame([{"Variabel": k, "LOINC": v} for k, v in LOINC_CODES.items()]),
+        use_container_width=True,
+        hide_index=True,
+    )
+    st.caption(f"Prefix eksklusi pencegahan sekunder WHO ICD-10 (2010): {', '.join(SECONDARY_PREVENTION_ICD10_PREFIXES)}")
+
+    try:
+        ski = load_ski_2023_reference()
+        st.subheader("Konteks Epidemiologi Nasional — SKI 2023 & CKG 2026")
+        st.json(ski)
+    except Exception:
+        pass
+
+
+def page_about() -> None:
+    render_system_banner(MODEL_CARD)
+    st.title("👤 Profil Pengembang & Dokumentasi Model Card")
+    st.markdown(
+        """
+        Halo! Saya **Arfi Adi Nugroho**, mahasiswa Data Science dari Politeknik Elektronika Negeri Surabaya (PENS).
+        Versi **CDSS v2.0** ini merupakan rekonstruksi total dari prototipe v1 (UCI Cleveland 1988 yang telah diarsipkan di folder `legacy/`) menuju arsitektur pencegahan primer yang jujur secara semantik, patuh standar **TRIPOD+AI**, siap **SATUSEHAT HL7 FHIR R4**, dan berorientasi keselamatan pasien.
+
+        ### 📬 Kontak & Portofolio
+        - **LinkedIn**: [Arfi Adi Nugroho](https://www.linkedin.com/in/arfi-adi-nugroho-58b0a7263)
+        - **GitHub**: [github.com/Arfiadi](https://github.com/Arfiadi)
+        - **Email**: arfiadi13@gmail.com
+        """
+    )
+    with st.expander("Lihat artifacts/model_card.json"):
+        st.json(MODEL_CARD)
+    with st.expander("Lihat data/processed/dataset_card.json"):
+        st.json(DATASET_CARD)
+
+
+st.sidebar.title("🫀 CDSS v2.0")
+PAGES = {
+    "Ringkasan Eksekutif": page_home,
+    "Cockpit Skrining (T₀)": page_cockpit,
+    "Evaluasi TRIPOD+AI": page_tripod,
+    "Arsitektur & SATUSEHAT": page_architecture,
+    "Profil & Model Card": page_about,
 }
-selected_page = st.sidebar.radio("Pilih Modul:", list(page_options.keys()))
-
-page_options[selected_page]()
+selected = st.sidebar.radio("Navigasi Modul:", list(PAGES.keys()))
+st.sidebar.caption("Mode: HCP-Only • Zero-PII (UU PDP)")
+PAGES[selected]()

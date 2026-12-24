@@ -1,293 +1,128 @@
 # 🫀 Future AI Architecture & Engineering Roadmap
-## Clinical Decision Support System (CDSS) — Enterprise & Medical-Grade Blueprint
+## Evolusi CDSS Kardiologi Primer: v1.0 → v2.0 (Terimplementasi) → v3.0 (Target Enterprise & SaMD)
+
+| Metadata | Detail |
+|---|---|
+| **Status Saat Ini** | **CDSS v2.0 — Terimplementasi & Terverifikasi** (`feat/cdss-v2-primary-prevention` → `main`) |
+| **Versi Dokumen** | v2.0 (menggantikan cetak biru v1 berbasis UCI Cleveland 1988) |
+| **Tanggal** | 24 Desember 2026 |
+| **Dokumen Terkait** | [README.md](../README.md) · [Problem Framing v2.0](./problem_framing.md) · [Solution Design v2.0](./solution_design.md) · [Audit Data & Ingestion v2.0](./data_availability_and_ingestion.md) · [Riset Industri 2024–2026](./industry_research.md) |
+
+> [!NOTE]
+> Cetak biru v1.0 sebelumnya (Random Forest `heart.csv` *uncalibrated*, cutoff biner `0.5`, `.pkl`, 14 tes) telah **sepenuhnya digantikan** oleh **CDSS v2.0** dan diarsipkan di [`legacy/`](../legacy/README.md) serta Git tag **`v1-legacy-uci`** (`db219aa`).
 
 ---
 
 ## 📌 Executive Summary
 
-Sistem skrining dan stratifikasi risiko penyakit jantung saat ini telah memiliki fondasi rekayasa perangkat lunak dan *machine learning* yang solid:
-- Pipeline atomik `sklearn.pipeline.Pipeline` bebas *data leakage*.
-- Evaluasi validasi silang *5-Fold Stratified Cross-Validation* terlacak dengan **MLflow**.
-- Interpretasi model lokal menggunakan **SHAP (TreeExplainer)**.
-- Layanan konsultasi gaya hidup berbasis **Google Gemini API** dengan *graceful rule-based fallback*.
-- Pengujian otomatis (14 unit test) dan kesiapan kontainerisasi Docker.
+**CDSS v2.0** (*Primary Care Cardiovascular Risk Stratification & Preventive Follow-Up CDSS*) telah menyelesaikan seluruh fondasi rekayasa **Layer 0–4** yang sebelumnya berada di tahap rencana:
+- **Layer 0 (Safety & OOD Gate):** *Hard bypass* red-flag SKA (`Kepmenkes HK.01.07/MENKES/876/2026`), eksklusi pencegahan sekunder ICD-10 (`I20–I25`, `I50`, `I60–I69`, `I70–I73`, `Z95.1`, `Z95.5`), peringatan hipertensi berat (`SBP > 180` / `DBP > 120` mmHg), dan pengecekan *Out-of-Distribution* (`p01–p99`) tanpa *silent clipping*.
+- **Layer 1A (Deterministik Total CVD 10 Tahun):** `AHA PREVENT` (Oct 14, 2026 HbA1c Erratum, `PMID: 42872321`, 60 set koefisien non-SDI, uji paritas golden `60/60`), `ESC SCORE2-AP` (*Very High-Risk* Indonesia), `WHO 2019 Southeast Asia` (*lab* & *non-lab*), `JAKVAS` (Kusmana 2002), dan `CKD-EPI 2021` (*race-free eGFR*).
+- **Layer 1B (ML *Competing-Risk* 10-Yr Fatal CVD):** Model `ipcw_hgb_monotonic` dengan kalibrasi **Platt sigmoid** pada **CDC NHANES 1999–2018 + NCHS 2019 LMF (`N = 34.269` CleanPP; `15.583` subkohort uncensored `1999–2008`)**, diserialisasi aman dalam format **`skops`** (`artifacts/tier1_fatal_cvd.skops` & `artifacts/tier2_fatal_cvd.skops`) lengkap dengan `artifacts/model_card.json`.
+- **Layer 2 (Explainability & *What-If*):** Simulator *What-If* deterministik eksak untuk intervensi yang dapat dimodifikasi + atribusi SHAP ter-cache di ruang probabilitas (`10-Yr Fatal CVD`).
+- **Layer 3 (RAG & Clinical Advisory):** Retrieval hibrida offline-safe (`BM25Okapi` + pembobotan metadata/tag klinis/`risk_tier`) atas 20 chunk pedoman terkurasi (AHA/ACC 2025–2026, ESC 2024–2025, WHO HEARTS, PERKI 2024, PNPK SKA 2026), panggilan `gemini-3.8-flash` via REST `httpx` + header `x-goog-api-key` (Zero-PII, validasi Pydantic, blokir dosis obat, blokir olahraga intensitas tinggi pada HT berat), dan *fallback* deterministik 4×2.
+- **Layer 4 (Interoperabilitas, API & Operasional):** Layanan **FastAPI** (5 endpoint REST/FHIR/audit), pemetaan **SATUSEHAT HL7 FHIR R4 `RiskAssessment`** (WHO ICD-10 2010, UTC `+00:00`, LOINC `98979-8`), log **Zero-PII `AuditEvent`** JSONL (*append-only*, SHA-256 `subject_id`), Streamlit Clinician Cockpit v2 (5 halaman), **150 tes offline**, `ruff` 0 error, serta `Dockerfile` *multi-stage non-root* terverifikasi.
 
-Dokumen ini menyajikan **cetak biru arsitektur lapisan AI masa depan** (*Future AI Architecture Roadmap*) yang dirancang untuk meningkatkan sistem ini dari sebuah *data science portfolio/prototype* menjadi **Clinical Decision Support System (CDSS) bertaraf dunia**, sejalan dengan prinsip *Software as a Medical Device (SaMD)*, *FDA AI/ML Action Plan*, serta standar penelitian klinis (*Stanford AIMI* / *Mayo Clinic Platform*).
-
----
-
-## 🎯 Target State vs. Current State
-
-| Dimensi | Keadaan Saat Ini (*Current State*) | Arsitektur Target (*World-Class Target State*) |
-|---|---|---|
-| **Estimasi Risiko** | Probabilitas baku Random Forest (*uncalibrated*) | **Calibrated Probability** (Platt/Isotonic) + **Conformal Prediction** (Jaminan statistik interval cakupan 95%) |
-| **Ambang Batas Keputusan** | Threshold standar $0.5$ | **Cost-Sensitive Thresholding** (Youden's Index / $F_2$-score) memprioritaskan Sensitivitas $\ge 90\%$ untuk keamanan pasien |
-| **Deteksi Anomali Input** | Validasi batas numerik Streamlit slider | **Out-of-Distribution (OOD) Gate** (Mahalanobis Distance / Isolation Forest) untuk menolak input non-fisiologis |
-| **Interpretasi Klinis (XAI)** | Bar chart SHAP lokal (*post-hoc*) | **Actionable Counterfactuals (DiCE)** yang menghitung jalur intervensi minimal untuk menurunkan risiko |
-| **Integrasi GenAI** | Pemanggilan prompt Gemini dengan 4 fitur mentah | **Clinical Agentic RAG** (AHA/ACC, ESC, PERKI) + **Pydantic Structured Outputs** + **Medical Guardrails** |
-| **Arsitektur Sistem** | Monolitik Streamlit in-memory `.pkl` | **Decoupled Architecture**: Engine inferensi mandiri (FastAPI/gRPC + ONNX Runtime) terpisah dari UI |
-| **Observabilitas & Drift** | Log lokal konsol & visualisasi statis | **Evidently AI** (Data & Concept Drift) + **Langfuse** (LLMOps tracing, token cost, & evaluasi halusinasi) |
-| **Keadilan Algoritmik** | Belum diaudit per sub-populasi | **Fairness & Bias Auditing** (Fairlearn) untuk disparitas manifestasi gejala pria vs. wanita |
+Dokumen ini memetakan posisi aktual **v2.0** dan agenda evolusi **v3.0** menuju kesiapan *enterprise EHR*, rekalibrasi lokal Indonesia, dan standar *Software as a Medical Device (SaMD)*.
 
 ---
 
-## 🏗️ 5-Tier Clinical AI Architecture
+## 🎯 Matriks Evolusi (`v1.0` → `v2.0 Terimplementasi` → `v3.0 Target Enterprise`)
+
+| Dimensi | v1.0 (*Legacy UCI — Diarsipkan*) | v2.0 (*Terimplementasi & Terverifikasi*) | v3.0 (*Target Enterprise & SaMD*) |
+|---|---|---|---|
+| **Problem Framing & Populasi** | Campuran skrining primer + tes invasif UCI 1988 (`N = 302` unik, 70,5% duplikat) | Framing A *HCP-facing* (dewasa asimtomatik 30–79 th), Tier 1 *Lab-Free* & Tier 2 *Lab-Enhanced* | Tambahan modul terpisah **Fase 2: SKK (`ESC 2024 RF-CL` / `CACS-CL`)** |
+| **Estimasi Risiko & Kalibrasi** | Random Forest *uncalibrated* (target terbalik pada mirror Kaggle) | **Layer 1A** Total CVD (PREVENT Oct 2026, SCORE2-AP, WHO 2019 SEA, JAKVAS) + **Layer 1B** Fatal CVD `ipcw_hgb_monotonic` + Platt sigmoid (Tier 1 AUROC `0.8177`, ICI `0.004534`; Tier 2 AUROC `0.8300`, ICI `0.004997`) | **Rekalibrasi lokal Indonesia** via `BaseCohortAdapter` + **Inductive Conformal Prediction** (cakupan 95%) |
+| **Ambang Keputusan & Utilitas** | Cutoff biner `0.5` | 4 jenjang preventif (`<5%`, `5–7.4%`, `7.5–19.9%`, `≥20%`) + **Decision Curve Analysis (Net Benefit)** + *head-to-head* vs PREVENT (`0.8313` vs `0.8350`) | *Threshold* & *care pathway* dikalibrasi prospektif di puskesmas/klinik percontohan |
+| **Gate & Deteksi Anomali (OOD)** | Validasi slider UI sederhana | `src/core/gates.py` (bypass SKA `HK.01.07/MENKES/876/2026`, eksklusi ICD-10, HT berat `>180/120`) + `check_ood_envelope` (`p01–p99`, *NHANES 2017–2023*) | Deteksi drift multivariat real-time & integrasi rentang referensi **IFLS-5 / SKI 2023 microdata** |
+| **Explainability (XAI) & What-If** | Bar chart SHAP mentah pada fitur invasif | **What-If Simulator deterministik eksak** (PREVENT/SCORE2-AP/JAKVAS) + SHAP ter-cache di ruang probabilitas (`10-Yr Fatal CVD`) | *Actionable counterfactuals* terintegrasi rencana terapi kolaboratif & tren kunjungan longitudinal |
+| **GenAI, RAG & Guardrails** | Prompt Gemini 4 fitur mentah; bug HTTP 200 tidak di-`return`; `?key=` di URL | `BM25Okapi` + metadata retriever (20 chunk), `gemini-3.8-flash` (`x-goog-api-key`), schema Pydantic, cek sitasi, blokir dosis obat & olahraga pada HT berat, *fallback* 4×2 | **Hybrid BM25 + dense vector embeddings**, verifikasi **NLI faithfulness**, & tracing **Langfuse / OpenInference** |
+| **Arsitektur & Serialisasi** | Monolit Streamlit + `heart_disease_artifacts.pkl` (`pickle`) | Core terpisah (`src/services/orchestrator.py`), **FastAPI** (5 endpoint) + Streamlit Cockpit v2, **`skops`**, `Dockerfile` *multi-stage non-root* | Ekspor **ONNX Runtime** / microservices terukur + autoscaling & observabilitas OpenTelemetry |
+| **Interoperabilitas & Audit** | Form manual saja, tanpa audit trail | Mapper **SATUSEHAT FHIR R4 `RiskAssessment`** (WHO ICD-10 2010, UTC `+00:00`, LOINC `98979-8`) + Zero-PII `AuditEvent` JSONL (SHA-256 `subject_id`) | Integrasi live **OAuth2 SATUSEHAT**, **SMART on FHIR App Launch v2.2.0**, **CDS Hooks STU 2.0**, & audit store terenkripsi |
+| **Fairness & Monotonisitas** | Belum diaudit | Laporan terdisagregasi pria/wanita, 3 strata usia, 5 ras/etnis + NH-Asian (`N = 2.061`, C-index `0.8445` Tier 2) + uji monotonisitas CI **PASS** (4/4 T1, 6/6 T2) | Audit keadilan berkala pada populasi Indonesia multi-region & uji bias prospektif (`DECIDE-AI`) |
+| **Observabilitas & Drift** | Log konsol lokal | `model_card.json` + `dataset_card.json` terversi, hash SHA-256 artefak, & CI GitHub Actions (`ruff`, `150` tes offline, Docker smoke test) | **Evidently AI** (*data & concept drift* otomatis) + mekanisme *alerting* & re-kalibrasi terjadwal |
+
+---
+
+## 🏗️ Arsitektur Target Enterprise v3.0
 
 ```mermaid
-graph TD
-    subgraph Data_Intake["Input & Pre-Inference Validation Gate"]
-        A["Patient Diagnostics EHR / Web UI"] --> B["Data Integrity & Schema Gate Pydantic"]
-        B --> C["Out-of-Distribution OOD Detector Mahalanobis / Isolation Forest"]
+flowchart TD
+    subgraph EHR["EHR & SATUSEHAT Ekosistem"]
+        A["RME FKTP / SATUSEHAT (HL7 FHIR R4)"]
+        B["SMART on FHIR v2.2 / CDS Hooks STU 2.0"]
     end
 
-    subgraph Tier1["Tier 1: Calibrated Predictive Core"]
-        C --> D["Inference Engine ONNX Runtime"]
-        D --> E["Probability Calibration Platt Scaling / Isotonic"]
-        E --> F["Conformal Prediction 95% Coverage Set"]
-        F --> G["Cost-Sensitive Clinical Threshold Youden J / Cost Matrix"]
+    subgraph CORE["CDSS Core Engine (FastAPI + ONNX / skops)"]
+        C["Layer 0: Gate SKA Akut, ICD-10 & OOD Multivariat"]
+        D["Layer 1A: Persamaan Total CVD + Kalibrasi Indonesia"]
+        E["Layer 1B: Model Competing-Risk + Conformal 95%"]
+        F["Layer 1C (Fase 2): Modul SKK ESC 2024 RF-CL / CACS-CL"]
+        G["Layer 2: Exact What-If & Probability-Space SHAP"]
     end
 
-    subgraph Tier2["Tier 2: Actionable Explainability XAI"]
-        G --> H["SHAP Local Attribution Risk Drivers"]
-        G --> I["DiCE Counterfactual Explanations Actionable Targets"]
+    subgraph GENAI["Guideline Hybrid RAG & Guardrails"]
+        H["Korpus Pedoman (BM25 + Dense Vector Store)"]
+        I["Gemini / In-Region LLM (Zero-PII Gateway)"]
+        J["Pydantic Schema, Citation & NLI Faithfulness Check"]
     end
 
-    subgraph Tier3["Tier 3: Clinical Agentic LLM Layer"]
-        H & I & F --> J["Medical Context Synthesizer"]
-        K[("Cardiology Vector Store AHA / ESC / PERKI")] --> L["Hybrid RAG BM25 + Dense Embeddings"]
-        L --> J
-        J --> M["LLM Reasoner Gemini 1.5 / 2.5 Flash / Pro"]
-        M --> N["Medical Guardrails Pydantic Schema & Fact-Check"]
+    subgraph GOV["Governance, Observability & HITL"]
+        K["Clinician Cockpit (HITL Override & Rationale)"]
+        L["Encrypted Audit Store (FHIR AuditEvent & Provenance)"]
+        M["Evidently Drift Monitor & Langfuse LLMOps"]
     end
 
-    subgraph Tier4["Tier 4: HITL & Enterprise Observability"]
-        N --> O["Interactive Clinician Cockpit"]
-        O --> P["Cardiologist Override & Feedback Loop HITL"]
-        P --> Q[("Audit Trail & Evidently Drift Detection")]
-    end
+    A --> B --> C
+    C --> D
+    C --> E
+    C --> F
+    D --> G
+    E --> G
+    G --> I
+    H --> I
+    I --> J
+    J --> K
+    K --> L
+    L --> M
+    D --> M
+    E --> M
 ```
 
 ---
 
-## 🔬 Spesifikasi Detail Lapisan AI
+## 🔭 Enam Workstream Target v3.0
 
-### Tier 1: Calibrated Predictive Core & Uncertainty Quantification
+### 1. Rekalibrasi Kohort Longitudinal Indonesia (`BaseCohortAdapter`)
+- Memanfaatkan antarmuka `src/data/base_adapter.py` untuk mengintegrasikan dataset *restricted* berizin resmi: **MESA / ARIC / UK Biobank** (*adjudicated fatal + non-fatal Total CVD*), **SKI 2023 microdata** (Kemenkes RI), **RAND IFLS-5** (distribusi kovariat Indonesia asli untuk OOD), dan kohort pilot prospektif FKTP/SATUSEHAT.
+- Melakukan *recalibration* intersep dan slope (*update-in-time & region*) terhadap populasi Indonesia guna mengatasi *domain shift* AS → Indonesia.
 
-1. **Probability Calibration (`CalibratedClassifierCV`)**:
-   - Random Forest dan neural network cenderung *overconfident* atau menghasilkan probabilitas yang terdistorsi di sekitar batas keputusan.
-   - Menggunakan metode **Platt Scaling (Sigmoid)** atau **Isotonic Regression** melalui kalibrasi silang bebas kebocoran data untuk menjamin validitas nilai reliabilitas empiris (*Brier Score < 0.10*).
+### 2. Integrasi EHR & SATUSEHAT Live
+- Menambahkan alur autentikasi **OAuth2 SATUSEHAT**, peluncuran **SMART on FHIR App Launch v2.2.0** dari dalam RME Puskesmas/Klinik, serta webhook **CDS Hooks STU 2.0** (`patient-view` dan `order-sign` dengan pencatatan *override reason*).
 
-2. **Conformal Prediction (Uncertainty Guarantee)**:
-   - Mengadopsi *Inductive Conformal Prediction (ICP)* dengan signifikansi $\alpha = 0.05$.
-   - Hasil inferensi bukan sekadar label tunggal, melainkan *prediction set* dengan jaminan cakupan 95%:
-     - $\{0\}$: Pasien diprediksi aman dengan kepastian tinggi.
-     - $\{1\}$: Pasien diprediksi berisiko dengan kepastian tinggi.
-     - $\{0, 1\}$: **Prediksi Ambigu (Zona Ketidakpastian Klinis)** $\rightarrow$ Sistem menandai kasus untuk eskalasi prioritas ke dokter spesialis (*Human-in-the-Loop*).
+### 3. Modul Fase 2 — Sindrom Koroner Kronik (SKK)
+- Membangun jalur terpisah (di luar Framing A asimtomatik) bagi pasien **nyeri dada kronik stabil** mengacu pada **ESC 2024 CCS `RF-CL` & `CACS-CL`** serta **PNPK Kemenkes SKK** (PERKI 2024).
 
-3. **Cost-Sensitive Optimal Operating Point**:
-   - Dalam kardiologi skrining, konsekuensi klinis **False Negative (kematian akibat infark miokard)** berlipat ganda lebih fatal dibanding **False Positive (biaya skrining elektif lanjutan)**.
-   - Threshold probabilitas tidak dipatok $0.5$, melainkan dihitung dinamis menggunakan kurva *Precision-Recall* dan indeks *Youden's J* yang memaksimalkan Recall (Sensitivity $\ge 90\%$).
+### 4. Kuantifikasi Ketidakpastian & Serving Lanjutan
+- Menambahkan **Inductive Conformal Prediction** (interval prediksi/cakupan 95%) untuk menandai kasus ambang batas ambigu agar diprioritaskan pada tinjauan klinisi.
+- Menyediakan ekspor **ONNX Runtime** sebagai opsi serving latensi rendah lintas bahasa di samping `skops`.
 
-4. **ONNX Runtime Engine**:
-   - Model diekspor ke format terbuka Open Neural Network Exchange (`.onnx`).
-   - Menyediakan waktu inferensi sub-milidetik, deterministik lintas platform, dan menghilangkan kerentanan keamanan deserialisasi `pickle`.
+### 5. Dense Semantic RAG & Observabilitas Produksi
+- Memperluas `src/rag/retriever.py` dari `BM25Okapi` + pembobotan metadata menjadi **hybrid BM25 + dense vector embeddings** dengan verifikasi *faithfulness* berbasis NLI.
+- Mengintegrasikan **Langfuse / OpenInference** (latensi, token, versi prompt, evaluasi sitasi), **Evidently AI** (KS-test / Chi-square *data & concept drift*), serta penyimpanan audit terenkripsi dengan retensi sesuai regulasi.
 
----
-
-### Tier 2: Actionable Prescriptive XAI & Counterfactual Reasoning
-
-1. **Counterfactual Explanations via DiCE (Diverse Counterfactual Explanations)**:
-   - Menjawab pertanyaan klinis: *"Apa intervensi minimal yang realistis agar pasien berpindah dari kategori risiko tinggi ke risiko rendah?"*
-   - Membagi fitur menjadi dua domain:
-     - **Immutable Features** (tidak dapat diubah): `age`, `sex`.
-     - **Actionable Features** (dapat diintervensi): `thalach` (lewat terapi latihan aerobik terpantau), `oldpeak` (lewat revaskularisasi/penanganan medis), `slope`.
-   - Mengoptimalkan vektor jarak minimum $L_1$ untuk menghasilkan 2-3 skenario perbaikan yang realistis secara medis.
-
-2. **Cohort Case-Based Reasoning ($k$-Nearest Neighbors)**:
-   - Menghubungkan pasien saat ini dengan 3-5 rekam medis historis beranotasi yang paling menyerupai profil biomarker pasien.
-   - Membantu dokter membandingkan hasil intervensi terdahulu pada kohort yang serupa (*precedent-based clinical validation*).
+### 6. Kepatuhan Regulasi Indonesia & Evaluasi Prospektif
+- Menyiapkan berkas lengkap **DPIA (UU PDP No. 27/2022 Ps. 34)**, tata kelola transfer lintas batas (**Ps. 56** / opsi *in-region LLM*), dan evaluasi klinis prospektif mengacu pada **DECIDE-AI**.
+- Bila beranjak dari prototipe riset menuju penggunaan klinis luas, mengikuti jalur resmi **Kemenkes Regulatory Sandbox** (`KMK No. HK.01.07/MENKES/1280/2023`) dan izin edar **Alat Kesehatan / SaMD** di **Kemenkes RI — Ditjen Farmalkes** (*bukan BPOM*).
 
 ---
 
-### Tier 3: Clinical Agentic GenAI Layer (Medical RAG & Safety Guardrails)
+## 🗺️ Peta Jalan Bertahap (`v2.1` → `v3.0`)
 
-1. **Cardiovascular Hybrid RAG (Retrieval-Augmented Generation)**:
-   - Basis pengetahuan terindeks:
-     - *2023 AHA/ACC/ACCP/ASPC/NLA/PCNA Guideline for the Management of Patients With Chronic Coronary Disease*.
-     - *2024 ESC Guidelines for the Management of Chronic Coronary Syndromes*.
-     - *Pedoman Tata Laksana Sindrom Koroner Akut (PERKI)*.
-   - Mesin pencari hibrida: kombinasi **Dense Vector Search** (vektor semantik) dan **Sparse Search (BM25)** untuk menjamin ketepatan istilah medis langka.
-
-2. **Synthesis Berbasis Konteks Diagnostik Kaya**:
-   Prompt LLM dirancang secara sistematis dengan menyuntikkan:
-   - Nilai probabilitas terkalibrasi dan estimasi ketidakpastian conformal.
-   - 3 kontributor risiko tertinggi dari SHAP.
-   - Vektor target perubahan gaya hidup dari DiCE counterfactual.
-   - Potongan pedoman klinis relevan dari Vector Store.
-
-3. **Kontrak Data Terstruktur (Pydantic Schema Contract)**:
-   Menjamin respon AI selalu valid, terurai, dan siap dikonsumsi API atau modul PDF/rekam medis elektronik:
-   ```python
-   from pydantic import BaseModel, Field
-   from typing import List, Literal
-
-   class LifestyleIntervention(BaseModel):
-       domain: Literal["Aktivitas Fisik", "Nutrisi & Diet", "Manajemen Stres & Tidur"]
-       recommendation: str
-       target_metric: str
-       guideline_reference: str
-
-   class ClinicalAdvisoryOutput(BaseModel):
-       risk_stratification: Literal["Rendah", "Sedang", "Tinggi", "Kritis"]
-       calibrated_risk_score: float = Field(..., ge=0.0, le=1.0)
-       primary_clinical_drivers: List[str]
-       counterfactual_goals: List[str]
-       personalized_interventions: List[LifestyleIntervention]
-       diagnostic_escalations: List[str]
-       contraindications_warning: List[str]
-       disclaimer: str
-   ```
-
-4. **Safety & Malpractice Guardrails**:
-   - Pengecekan kontraindikasi otomatis (misal: jika pasien memiliki iskemia aktif, AI dilarang menyarankan olahraga intensitas tinggi).
-   - *Strict Policy Filter*: AI dilarang meresepkan nama obat keras atau dosis farmakologis tertentu (mencegah liabilitas hukum dan malpraktik).
-
----
-
-### Tier 4: Enterprise MLOps, LLMOps & Decoupled Architecture
-
-1. **Decoupled Microservice API (FastAPI / gRPC)**:
-   - Memisahkan antarmuka pengguna (Streamlit / Mobile Web) dari mesin inferensi.
-   - Endpoint terstandarisasi:
-     - `POST /api/v1/predict`: Inferensi terkalibrasi + conformal bounds.
-     - `POST /api/v1/explain`: Kalkulasi SHAP dan DiCE counterfactual.
-     - `POST /api/v1/advise`: Medical RAG synthesis berbasis Gemini.
-     - `GET /health/ready`: Liveness dan model artifact validation probe.
-
-2. **Data & Concept Drift Monitoring (Evidently AI)**:
-   - Melacak distribusi fitur masukan secara waktu nyata (*Kolmogorov-Smirnov Test* untuk fitur numerik, *Chi-Square Test* untuk kategori).
-   - Memunculkan *alert* otomatis jika profil pasien bergeser signifikan dari populasi dataset pelatihan awal.
-
-3. **LLMOps Observability (Langfuse / OpenInference)**:
-   - Melacak latensi token, biaya API, dan versi prompt sistem.
-   - Menghitung metrik evaluasi RAG (*Faithfulness*, *Answer Relevance*, dan *Context Precision*).
-
----
-
-### Tier 5: Clinical Ethics, Fairness & Governance
-
-1. **Fairness Auditing Lintas Demografi (Fairlearn)**:
-   - Memastikan tidak ada disparitas akurasi atau sensitivitas antara pasien pria dan wanita (*Equal Opportunity Difference < 0.05*).
-   - Mengingat gejala penyakit jantung pada wanita kerap bermanifestasi secara atipikal, model diaudit secara berkala untuk mencegah *under-diagnosis* sistemik.
-
-2. **Human-in-the-Loop (HITL) Audit Trail**:
-   - Klinisi memiliki kontrol penuh untuk menyetujui (*confirm*), menolak (*reject*), atau mengoreksi (*override*) hasil analisis sistem.
-   - Setiap intervensi dicatat dalam log terenkripsi yang memenuhi regulasi perlindungan data medis (UU Perlindungan Data Pribadi / HIPAA).
-   - Data koreksi klinisi dimanfaatkan sebagai bahan *Active Learning* untuk siklus pelatihan ulang model secara terkontrol.
-
----
-
-## 🗺️ Roadmap Eksekusi Bertahap
-
-```text
-┌────────────────────────────────────────────────────────────────────────┐
-│ Q1: Foundation & Uncertainty                                           │
-│ • CalibratedClassifierCV (Platt / Isotonic)                            │
-│ • Cost-sensitive threshold tuning (Youden Index)                       │
-│ • Export model ke ONNX format                                          │
-└───────────────────────────────────┬────────────────────────────────────┘
-                                    │
-                                    ▼
-┌────────────────────────────────────────────────────────────────────────┐
-│ Q2: Intelligent RAG & Structured LLM                                   │
-│ • Refactor llm_advisor ke Google GenAI SDK modern                      │
-│ • Enforce Pydantic schema validation pada output AI                    │
-│ • Injeksi SHAP local driver ke dalam prompt context                    │
-│ • Setup Vector Store pedoman kardiologi (AHA/ACC & PERKI)              │
-└───────────────────────────────────┬────────────────────────────────────┘
-                                    │
-                                    ▼
-┌────────────────────────────────────────────────────────────────────────┐
-│ Q3: Prescriptive Explainability                                        │
-│ • Integrasi DiCE Counterfactual Explanations                           │
-│ • Visualisasi target intervensi yang dapat diubah pasien               │
-│ • Audit fairness demografi gender via Fairlearn                        │
-└───────────────────────────────────┬────────────────────────────────────┘
-                                    │
-                                    ▼
-┌────────────────────────────────────────────────────────────────────────┐
-│ Q4: Enterprise Production Serving                                      │
-│ • Decoupling inferensi ke FastAPI microservice                         │
-│ • Integrasi Evidently AI untuk deteksi data drift                      │
-│ • Integrasi Langfuse untuk tracing & evaluasi LLMOps                   │
-│ • Modul dokter Human-in-the-Loop (HITL) feedback logging               │
-└────────────────────────────────────────────────────────────────────────┘
-```
-
----
-
-## 💻 Contoh Implementasi Komponen Utama
-
-### 1. Calibrated Classifier & Optimal Threshold
-```python
-from sklearn.calibration import CalibratedClassifierCV
-from sklearn.metrics import roc_curve
-import numpy as np
-
-def build_calibrated_model(base_pipeline, X_train, y_train):
-    """
-    Melatih model dengan kalibrasi probabilitas menggunakan CalibratedClassifierCV (Sigmoid / Platt Scaling).
-    """
-    calibrated_pipe = CalibratedClassifierCV(
-        estimator=base_pipeline,
-        method='sigmoid',
-        cv=5
-    )
-    calibrated_pipe.fit(X_train, y_train)
-    return calibrated_pipe
-
-def find_optimal_clinical_threshold(y_true, y_prob):
-    """
-    Menghitung threshold optimal menggunakan Youden's J statistic (Sensitivity + Specificity - 1).
-    """
-    fpr, tpr, thresholds = roc_curve(y_true, y_prob)
-    j_scores = tpr - fpr
-    optimal_idx = np.argmax(j_scores)
-    return thresholds[optimal_idx], tpr[optimal_idx], 1 - fpr[optimal_idx]
-```
-
-### 2. DiCE Actionable Counterfactual Generation
-```python
-import dice_ml
-
-def generate_patient_counterfactuals(trained_model, df_train, patient_input_df):
-    """
-    Menghasilkan jalur intervensi minimal dengan membatasi fitur hanya pada parameter actionable.
-    """
-    d = dice_ml.Data(
-        dataframe=df_train,
-        continuous_features=['age', 'thalach', 'oldpeak'],
-        outcome_name='target'
-    )
-    m = dice_ml.Model(model=trained_model, backend="sklearn")
-    exp = dice_ml.Dice(d, m, method="random")
-
-    # Batasi agar usia dan jenis kelamin tidak dapat diubah (immutable)
-    cf = exp.generate_counterfactuals(
-        patient_input_df,
-        total_CFs=3,
-        desired_class=0,
-        features_to_vary=['thalach', 'oldpeak', 'slope']
-    )
-    return cf
-```
-
----
-
-## 📄 Kesimpulan
-
-Dengan mengimplementasikan cetak biru arsitektur 5-Tier di atas:
-1. **Model** beralih dari sekadar angka tebakan menjadi estimasi risiko terkalibrasi dengan jaminan ketidakpastian matematis.
-2. **Explainability** beralih dari sekadar grafik analitis menjadi saran perbaikan gaya hidup preskriptif dan dapat dicapai (*counterfactual*).
-3. **GenAI** terlindungi dari risiko halusinasi medis berkat *Medical RAG*, *Pydantic Schema*, dan *Guardrails*.
-4. **Sistem Keseluruhan** siap bertransformasi menjadi platform klinis berskala industri (*enterprise CDSS*) yang transparan, andal, dan aman.
+| Fase | Fokus Utama | Keluaran Terukur |
+|---|---|---|
+| **v2.1 — Local Reference & Dense RAG** | Tambah referensi kovariat IFLS-5 (setelah registrasi manual), perluas `retriever.py` dengan *dense embeddings*, tambah metrik *bootstrap* CI fairness | Laporan *covariate shift* AS vs ID + evaluasi *recall@k* RAG |
+| **v2.2 — Uncertainty & Observability** | Tambah *Conformal Prediction* 95%, ekspor ONNX opsional, integrasi **Evidently AI** & **Langfuse** (opt-in) | Dashboard drift + tracing LLMOps tanpa PII |
+| **v2.3 — EHR Interoperability** | Adapter **OAuth2 SATUSEHAT**, **SMART on FHIR v2.2.0**, & endpoint **CDS Hooks STU 2.0** | Uji *end-to-end* di sandbox SATUSEHAT |
+| **v2.4 — Modul SKK (Fase 2)** | Implementasi kalkulator **ESC 2024 `RF-CL` & `CACS-CL`** / PNPK SKK untuk pasien nyeri dada kronik stabil | Rute `oos_chronic_chest_pain` terhubung penuh |
+| **v3.0 — Local Calibration & Regulatory Readiness** | *Plug-in* kohort longitudinal berizin + rekalibrasi Indonesia, DPIA final, uji prospektif **DECIDE-AI**, & pendaftaran **Kemenkes Regulatory Sandbox** | Kesiapan pilot FKTP & pengajuan jalur Ditjen Farmalkes |

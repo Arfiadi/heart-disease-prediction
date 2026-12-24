@@ -1,25 +1,18 @@
-# Requirements untuk Heart Disease Prediction & Streamlit Deployment
-
-# Data Manipulation & Machine Learning
-numpy>=2.0.0
-pandas>=2.2.0
-scikit-learn>=1.6.0
-joblib>=1.4.0
-
-# Deployment Framework & Visualisasi
-streamlit>=1.40.0
-matplotlib>=3.9.0
-seaborn>=0.13.0
-plotly>=6.0.0
-
-# Image & Networking
-pillow>=10.4.0
-requests>=2.31.0
-
-# Explainable AI & GenAI
-shap>=0.46.0
-python-dotenv>=1.0.0
-
-# MLOps & Testing
-mlflow>=2.15.0
-pytest>=8.0.0
+# Runtime dependencies for Heart Disease CDSS v2.0 (pinned for Python 3.11 reproducibility)
+numpy==2.4.6
+pandas==3.1.2
+pydantic==2.14.4
+scikit-learn==1.9.1
+skops==0.16.0
+scipy==1.17.1
+shap==0.51.0
+plotly==7.2.0
+streamlit==1.69.0
+fastapi==0.168.4
+uvicorn[standard]==0.58.0
+httpx==0.29.0
+requests==2.34.2
+python-dotenv==1.2.4
+pillow==13.0.0
+pyarrow==26.0.1
+rank-bm25==0.2.2
