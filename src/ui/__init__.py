@@ -1,31 +1,33 @@
-"""
-UI Package for Heart Disease Clinical Decision Support System.
-Exposes styles, reusable visual components, and report generators.
-"""
-from src.ui.styles import CUSTOM_CSS, apply_custom_styles, render_system_banner
+"""UI design system, charts, SHAP attribution, and report exports for CDSS v2.0."""
+
 from src.ui.components import (
-    plot_risk_gauge,
-    plot_shap_summary,
-    plot_model_comparison,
-    plot_confusion_matrix,
-    plot_roc_curve,
-    plot_feature_importance,
-    plot_eda_scatter,
-    plot_eda_bar,
+    FEATURE_DISPLAY_LABELS,
+    build_fairness_dataframe,
+    compute_shap_fatal_cvd,
+    plot_calibration_loess,
+    plot_decision_curve,
+    plot_regional_comparison,
+    plot_risk_gauge_v2,
+    plot_shap_fatal_cvd,
+    plot_what_if_bars,
 )
-from src.ui.report import generate_clinical_report
+from src.ui.report import generate_clinical_report_v2, generate_fhir_report_json, strip_markdown
+from src.ui.styles import CUSTOM_CSS, apply_custom_styles, render_system_banner
 
 __all__ = [
     "CUSTOM_CSS",
+    "FEATURE_DISPLAY_LABELS",
     "apply_custom_styles",
+    "build_fairness_dataframe",
+    "compute_shap_fatal_cvd",
+    "generate_clinical_report_v2",
+    "generate_fhir_report_json",
+    "plot_calibration_loess",
+    "plot_decision_curve",
+    "plot_regional_comparison",
+    "plot_risk_gauge_v2",
+    "plot_shap_fatal_cvd",
+    "plot_what_if_bars",
     "render_system_banner",
-    "plot_risk_gauge",
-    "plot_shap_summary",
-    "plot_model_comparison",
-    "plot_confusion_matrix",
-    "plot_roc_curve",
-    "plot_feature_importance",
-    "plot_eda_scatter",
-    "plot_eda_bar",
-    "generate_clinical_report",
+    "strip_markdown",
 ]

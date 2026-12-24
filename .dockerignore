@@ -2,6 +2,7 @@
 .git/
 .gitignore
 .gitattributes
+.github/
 
 # Environment & Secrets (CRITICAL for security)
 .env
@@ -20,26 +21,37 @@ __pycache__/
 *$py.class
 *.so
 
-# Testing & Coverage
+# Testing, Linting & Coverage
+tests/
 .pytest_cache/
+.ruff_cache/
 .coverage
 htmlcov/
 .tox/
+
+# Documentation, Legacy Archive, Notebooks & Scripts
+docs/
+legacy/
+notebooks/
+scripts/
+README.md
+pyproject.toml
+requirements-dev.txt
+
+# Raw Data, Processed Parquets & Audit Logs
+data/raw/
+data/processed/*.parquet
+logs/
 
 # MLOps & Experiment Tracking
 mlruns/
 mlruns.db
 
-# Jupyter Notebooks & Checkpoints
-notebooks/
-.ipynb_checkpoints/
-
-# IDE & Editor Settings
+# IDE, Editor & OS Files
+.devcontainer/
 .vscode/
 .idea/
 *.swp
 *.swo
-
-# OS Specific Files
 .DS_Store
 Thumbs.db

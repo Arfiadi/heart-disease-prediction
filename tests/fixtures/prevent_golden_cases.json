@@ -1,0 +1,117 @@
+{
+  "metadata": {
+    "prevent_oracle": "CRAN preventr v0.12.2 (tests/testthat/test-estimate_risk.R; Oct 14, 2026 HbA1c Erratum PMID: 42872321)",
+    "score2_ap_oracle": "PMC11842970 / dvicencio/RiskScorescvd v0.4.0 (R/16_SCORE2-Asia-Pacific_func.R)",
+    "who2019_oracle": "CRAN WHORiskCalculator v1.1.0 (tests/testthat/fixtures/stata_reference.csv)"
+  },
+  "prevent_cases": [
+    {
+      "id": "base_10_female",
+      "variant": "base",
+      "horizon_years": 10,
+      "patient": {"age_years": 50, "sex": "female", "sbp_mmhg": 160, "dbp_mmhg": 90, "bp_meds": true, "total_chol_mg_dl": 200, "hdl_chol_mg_dl": 45, "statin_use": false, "diabetes_hx": true, "smoking_status": "never", "egfr_ckdepi2021": 90, "bmi_kg_m2": 35, "hba1c_pct": null, "uacr_mg_g": null},
+      "expected": {"total_cvd": 0.147, "ascvd": 0.092, "heart_failure": 0.081, "chd": 0.044, "stroke": 0.054}
+    },
+    {
+      "id": "base_30_female",
+      "variant": "base",
+      "horizon_years": 30,
+      "patient": {"age_years": 50, "sex": "female", "sbp_mmhg": 160, "dbp_mmhg": 90, "bp_meds": true, "total_chol_mg_dl": 200, "hdl_chol_mg_dl": 45, "statin_use": false, "diabetes_hx": true, "smoking_status": "never", "egfr_ckdepi2021": 90, "bmi_kg_m2": 35, "hba1c_pct": null, "uacr_mg_g": null},
+      "expected": {"total_cvd": 0.530, "ascvd": 0.354, "heart_failure": 0.390, "chd": 0.198, "stroke": 0.221}
+    },
+    {
+      "id": "hba1c_10_female",
+      "variant": "hba1c",
+      "horizon_years": 10,
+      "note": "Post Oct 14, 2026 HbA1c erratum values (pre-erratum was total_cvd=0.165, ascvd=0.103, stroke=0.053).",
+      "patient": {"age_years": 50, "sex": "female", "sbp_mmhg": 160, "dbp_mmhg": 90, "bp_meds": true, "total_chol_mg_dl": 200, "hdl_chol_mg_dl": 45, "statin_use": false, "diabetes_hx": true, "smoking_status": "never", "egfr_ckdepi2021": 90, "bmi_kg_m2": 35, "hba1c_pct": 9.2, "uacr_mg_g": null},
+      "expected": {"total_cvd": 0.181, "ascvd": 0.112, "heart_failure": 0.106, "chd": 0.054, "stroke": 0.067}
+    },
+    {
+      "id": "hba1c_30_female",
+      "variant": "hba1c",
+      "horizon_years": 30,
+      "patient": {"age_years": 50, "sex": "female", "sbp_mmhg": 160, "dbp_mmhg": 90, "bp_meds": true, "total_chol_mg_dl": 200, "hdl_chol_mg_dl": 45, "statin_use": false, "diabetes_hx": true, "smoking_status": "never", "egfr_ckdepi2021": 90, "bmi_kg_m2": 35, "hba1c_pct": 9.2, "uacr_mg_g": null},
+      "expected": {"total_cvd": 0.557, "ascvd": 0.378, "heart_failure": 0.433, "chd": 0.214, "stroke": 0.241}
+    },
+    {
+      "id": "uacr_10_female",
+      "variant": "uacr",
+      "horizon_years": 10,
+      "patient": {"age_years": 50, "sex": "female", "sbp_mmhg": 160, "dbp_mmhg": 90, "bp_meds": true, "total_chol_mg_dl": 200, "hdl_chol_mg_dl": 45, "statin_use": false, "diabetes_hx": true, "smoking_status": "never", "egfr_ckdepi2021": 90, "bmi_kg_m2": 35, "hba1c_pct": null, "uacr_mg_g": 92.0},
+      "expected": {"total_cvd": 0.181, "ascvd": 0.111, "heart_failure": 0.105, "chd": 0.055, "stroke": 0.065}
+    },
+    {
+      "id": "uacr_30_female",
+      "variant": "uacr",
+      "horizon_years": 30,
+      "patient": {"age_years": 50, "sex": "female", "sbp_mmhg": 160, "dbp_mmhg": 90, "bp_meds": true, "total_chol_mg_dl": 200, "hdl_chol_mg_dl": 45, "statin_use": false, "diabetes_hx": true, "smoking_status": "never", "egfr_ckdepi2021": 90, "bmi_kg_m2": 35, "hba1c_pct": null, "uacr_mg_g": 92.0},
+      "expected": {"total_cvd": 0.565, "ascvd": 0.381, "heart_failure": 0.437, "chd": 0.220, "stroke": 0.241}
+    },
+    {
+      "id": "base_10_male",
+      "variant": "base",
+      "horizon_years": 10,
+      "patient": {"age_years": 50, "sex": "male", "sbp_mmhg": 160, "dbp_mmhg": 90, "bp_meds": true, "total_chol_mg_dl": 200, "hdl_chol_mg_dl": 45, "statin_use": false, "diabetes_hx": true, "smoking_status": "never", "egfr_ckdepi2021": 90, "bmi_kg_m2": 35, "hba1c_pct": null, "uacr_mg_g": null},
+      "expected": {"total_cvd": 0.163, "ascvd": 0.102, "heart_failure": 0.106, "chd": 0.056, "stroke": 0.052}
+    },
+    {
+      "id": "base_30_male",
+      "variant": "base",
+      "horizon_years": 30,
+      "patient": {"age_years": 50, "sex": "male", "sbp_mmhg": 160, "dbp_mmhg": 90, "bp_meds": true, "total_chol_mg_dl": 200, "hdl_chol_mg_dl": 45, "statin_use": false, "diabetes_hx": true, "smoking_status": "never", "egfr_ckdepi2021": 90, "bmi_kg_m2": 35, "hba1c_pct": null, "uacr_mg_g": null},
+      "expected": {"total_cvd": 0.514, "ascvd": 0.349, "heart_failure": 0.424, "chd": 0.216, "stroke": 0.197}
+    },
+    {
+      "id": "hba1c_10_male",
+      "variant": "hba1c",
+      "horizon_years": 10,
+      "patient": {"age_years": 50, "sex": "male", "sbp_mmhg": 160, "dbp_mmhg": 90, "bp_meds": true, "total_chol_mg_dl": 200, "hdl_chol_mg_dl": 45, "statin_use": false, "diabetes_hx": true, "smoking_status": "never", "egfr_ckdepi2021": 90, "bmi_kg_m2": 35, "hba1c_pct": 9.2, "uacr_mg_g": null},
+      "expected": {"total_cvd": 0.185, "ascvd": 0.117, "heart_failure": 0.124, "chd": 0.061, "stroke": 0.063}
+    },
+    {
+      "id": "hba1c_30_male",
+      "variant": "hba1c",
+      "horizon_years": 30,
+      "patient": {"age_years": 50, "sex": "male", "sbp_mmhg": 160, "dbp_mmhg": 90, "bp_meds": true, "total_chol_mg_dl": 200, "hdl_chol_mg_dl": 45, "statin_use": false, "diabetes_hx": true, "smoking_status": "never", "egfr_ckdepi2021": 90, "bmi_kg_m2": 35, "hba1c_pct": 9.2, "uacr_mg_g": null},
+      "expected": {"total_cvd": 0.525, "ascvd": 0.360, "heart_failure": 0.442, "chd": 0.212, "stroke": 0.214}
+    },
+    {
+      "id": "uacr_10_male",
+      "variant": "uacr",
+      "horizon_years": 10,
+      "patient": {"age_years": 50, "sex": "male", "sbp_mmhg": 160, "dbp_mmhg": 90, "bp_meds": true, "total_chol_mg_dl": 200, "hdl_chol_mg_dl": 45, "statin_use": false, "diabetes_hx": true, "smoking_status": "never", "egfr_ckdepi2021": 90, "bmi_kg_m2": 35, "hba1c_pct": null, "uacr_mg_g": 92.0},
+      "expected": {"total_cvd": 0.195, "ascvd": 0.123, "heart_failure": 0.130, "chd": 0.066, "stroke": 0.063}
+    },
+    {
+      "id": "uacr_30_male",
+      "variant": "uacr",
+      "horizon_years": 30,
+      "patient": {"age_years": 50, "sex": "male", "sbp_mmhg": 160, "dbp_mmhg": 90, "bp_meds": true, "total_chol_mg_dl": 200, "hdl_chol_mg_dl": 45, "statin_use": false, "diabetes_hx": true, "smoking_status": "never", "egfr_ckdepi2021": 90, "bmi_kg_m2": 35, "hba1c_pct": null, "uacr_mg_g": 92.0},
+      "expected": {"total_cvd": 0.535, "ascvd": 0.368, "heart_failure": 0.448, "chd": 0.227, "stroke": 0.213}
+    }
+  ],
+  "score2_ap_cases": [
+    {"id": "male_low_nonsmoker", "region": "Low", "age_years": 50, "sex": "male", "smoker": 0, "sbp_mmhg": 140, "total_chol_mmol_l": 5.5, "hdl_chol_mmol_l": 1.3, "expected_rounded_int_pct": 7, "expected_pct_1dp": 6.6},
+    {"id": "male_very_high_nonsmoker", "region": "Very high", "age_years": 50, "sex": "male", "smoker": 0, "sbp_mmhg": 140, "total_chol_mmol_l": 5.5, "hdl_chol_mmol_l": 1.3, "expected_rounded_int_pct": 14, "expected_pct_1dp": 13.6},
+    {"id": "female_low_nonsmoker", "region": "Low", "age_years": 50, "sex": "female", "smoker": 0, "sbp_mmhg": 140, "total_chol_mmol_l": 5.5, "hdl_chol_mmol_l": 1.3, "expected_rounded_int_pct": 3, "expected_pct_1dp": 3.4},
+    {"id": "female_very_high_nonsmoker", "region": "Very high", "age_years": 50, "sex": "female", "smoker": 0, "sbp_mmhg": 140, "total_chol_mmol_l": 5.5, "hdl_chol_mmol_l": 1.3, "expected_rounded_int_pct": 13, "expected_pct_1dp": 13.2},
+    {"id": "male_low_smoker_roxygen_example", "region": "Low", "age_years": 50, "sex": "male", "smoker": 1, "sbp_mmhg": 140, "total_chol_mmol_l": 5.5, "hdl_chol_mmol_l": 1.3, "expected_rounded_int_pct": 10, "expected_pct_1dp": 10.3}
+  ],
+  "who2019_cases": [
+    {
+      "id": "stata_idn_2011_female_region_seas",
+      "age_years": 46.6,
+      "sex": "female",
+      "sbp_mmhg": 136,
+      "total_chol_mmol_l": 8.9,
+      "bmi_kg_m2": 20.2,
+      "smoker": 0,
+      "diabetes": 0,
+      "scope": "southeast_asia",
+      "year": 2010,
+      "expected_lab_fraction": 0.0368151503675,
+      "expected_nonlab_fraction": 0.0268343290053
+    }
+  ]
+}

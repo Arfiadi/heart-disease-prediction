@@ -1,6 +1,9 @@
-"""
-Design system, typography, and styling tokens for the Clinical Decision Support System.
-"""
+"""Design system, typography, and dark-mode-safe styling tokens for CDSS v2.0."""
+
+from __future__ import annotations
+
+from typing import Any
+
 import streamlit as st
 
 CUSTOM_CSS = """
@@ -11,35 +14,46 @@ html, body, [class*="css"] {
     font-family: 'Plus Jakarta Sans', -apple-system, BlinkMacSystemFont, sans-serif;
 }
 
-/* Card Elevation & Container Styles */
 .clinical-card {
     background: var(--secondary-background-color, rgba(128, 128, 128, 0.05));
     color: inherit;
-    border: 1px solid rgba(128, 128, 128, 0.2);
+    border: 1px solid rgba(128, 128, 128, 0.22);
     border-radius: 16px;
-    padding: 24px;
-    margin-bottom: 20px;
+    padding: 20px 22px;
+    margin-bottom: 16px;
     box-shadow: 0 4px 14px 0 rgba(0, 0, 0, 0.05);
-    transition: all 0.25s ease;
 }
 
-.clinical-card:hover {
-    box-shadow: 0 8px 24px 0 rgba(0, 0, 0, 0.08);
-    border-color: rgba(128, 128, 128, 0.4);
-}
-
-/* Top System Health Banner */
 .system-banner {
     display: flex;
     flex-wrap: wrap;
     align-items: center;
     justify-content: space-between;
+    gap: 10px;
     background: linear-gradient(135deg, #0F172A 0%, #1E293B 100%);
     color: #F8FAFC;
     border-radius: 14px;
     padding: 14px 20px;
-    margin-bottom: 24px;
+    margin-bottom: 22px;
     font-size: 0.88rem;
+}
+
+.emergency-banner {
+    border: 2px solid #DC2626;
+    border-left: 8px solid #DC2626;
+    background-color: rgba(220, 38, 38, 0.14);
+    border-radius: 12px;
+    padding: 18px 22px;
+    margin: 14px 0;
+}
+
+.severe-htn-banner {
+    border: 1.5px solid #D97706;
+    border-left: 6px solid #DC2626;
+    background-color: rgba(245, 158, 11, 0.14);
+    border-radius: 12px;
+    padding: 14px 18px;
+    margin: 12px 0;
 }
 
 .badge-pill {
@@ -47,9 +61,10 @@ html, body, [class*="css"] {
     padding: 4px 10px;
     border-radius: 9999px;
     font-weight: 600;
-    font-size: 0.76rem;
+    font-size: 0.74rem;
     letter-spacing: 0.03em;
     text-transform: uppercase;
+    margin-left: 4px;
 }
 
 .badge-danger {
@@ -76,16 +91,14 @@ html, body, [class*="css"] {
     border: 1px solid rgba(245, 158, 11, 0.35);
 }
 
-/* Action Callout Box */
 .action-callout {
     border-left: 4px solid #3B82F6;
     background-color: rgba(59, 130, 246, 0.1);
     border-radius: 0 12px 12px 0;
-    padding: 16px 20px;
-    margin: 16px 0;
+    padding: 14px 18px;
+    margin: 12px 0;
 }
 
-/* Prevent text truncation in Selectbox inputs & Dropdown menus */
 div[data-baseweb="select"] {
     width: 100% !important;
 }
@@ -109,52 +122,37 @@ div[data-baseweb="select"] [data-testid="stMarkdownContainer"] p {
     overflow: visible !important;
     line-height: 1.35 !important;
 }
-
-div[data-baseweb="popover"] {
-    max-width: 95vw !important;
-}
-
-ul[data-baseweb="menu"],
-ul[role="listbox"] {
-    min-width: 100% !important;
-    width: max-content !important;
-    max-width: 580px !important;
-}
-
-ul[data-baseweb="menu"] li,
-ul[role="listbox"] li,
-ul[data-baseweb="menu"] li div,
-ul[role="listbox"] li div,
-ul[data-baseweb="menu"] [role="option"] {
-    white-space: normal !important;
-    word-break: normal !important;
-    overflow-wrap: break-word !important;
-    text-overflow: unset !important;
-    overflow: visible !important;
-    line-height: 1.4 !important;
-    padding-top: 8px !important;
-    padding-bottom: 8px !important;
-}
 </style>
 """
 
 
-def apply_custom_styles():
-    """Injects medical-grade custom CSS rules into the Streamlit app."""
+def apply_custom_styles() -> None:
+    """Inject medical-grade dark-mode-safe CSS rules into Streamlit."""
     st.markdown(CUSTOM_CSS, unsafe_allow_html=True)
 
 
-def render_system_banner():
-    """Renders the top CDSS health and capabilities banner."""
-    st.markdown("""
-    <div class="system-banner">
-        <div>
-            <strong>🏥 Clinical Decision Support System (CDSS)</strong> • <em>Cardiovascular Screening Engine</em>
+def render_system_banner(model_card: dict[str, Any] | None = None) -> None:
+    """Render top CDSS v2.0 status banner reading metrics dynamically from model_card.json."""
+    t2 = (model_card or {}).get("tiers", {}).get("tier2", {})
+    auroc = t2.get("temporal_holdout_2007_2010", {}).get("discrimination", {}).get("auroc")
+    model_name = t2.get("selected_model", "skops-model")
+    ml_badge = (
+        f"Fatal CVD ML: {model_name} (AUROC {auroc:.4f})"
+        if isinstance(auroc, (int, float))
+        else "Fatal CVD ML: Unavailable"
+    )
+    st.markdown(
+        f"""
+        <div class="system-banner">
+            <div>
+                <strong>🏥 Primary Care CVD CDSS v2.0</strong> • <em>HCP-Only • SATUSEHAT FHIR R4-Ready</em>
+            </div>
+            <div>
+                <span class="badge-pill badge-info">PREVENT Oct 2026 + SCORE2-AP</span>
+                <span class="badge-pill badge-success">{ml_badge}</span>
+                <span class="badge-pill badge-warning">Gemini 3.8 Flash / Fallback</span>
+            </div>
         </div>
-        <div>
-            <span class="badge-pill badge-info">Random Forest Tuned (AUC 0.898)</span>
-            <span class="badge-pill badge-success">SHAP XAI: Active</span>
-            <span class="badge-pill badge-warning">Gemini AI / Fallback: Ready</span>
-        </div>
-    </div>
-    """, unsafe_allow_html=True)
+        """,
+        unsafe_allow_html=True,
+    )

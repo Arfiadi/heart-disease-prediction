@@ -44,6 +44,15 @@ build/
 dist/
 *.egg-info/
 
+# v2 Data, Logs & Temporary Artifacts
+data/raw/
+data/processed/*.parquet
+logs/audit_*.jsonl
+artifacts/*.tmp
+!data/processed/dataset_card.json
+!data/reference/*.json
+!artifacts/model_card.json
+
 # Data / Artifacts (Optional local files)
 # heart.csv
 # heart_disease_artifacts.pkl

@@ -1,0 +1,8 @@
+# Development, testing, training, and clinical data extraction dependencies
+-r requirements.txt
+pytest==9.2.0
+ruff==0.17.8
+mlflow==3.19.0
+lifelines==0.30.0
+statsmodels==0.15.0
+rdata==1.1.0

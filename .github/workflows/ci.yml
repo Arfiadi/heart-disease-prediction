@@ -8,35 +8,66 @@ on:
 
 jobs:
   build-and-test:
-    name: Lint, Test, & Docker Validation
+    name: Lint, Test, & Docker Smoke Test
     runs-on: ubuntu-latest
-    
+
     steps:
     - name: Checkout Repository
       uses: actions/checkout@v4
-    
+
     - name: Set up Python 3.11
       uses: actions/setup-python@v5
       with:
         python-version: "3.11"
-        cache: 'pip'
-        
-    - name: Install Dependencies
+        cache: "pip"
+        cache-dependency-path: |
+          requirements.txt
+          requirements-dev.txt
+
+    - name: Install Dev & Runtime Dependencies
       run: |
         python -m pip install --upgrade pip
-        pip install ruff pytest
-        if [ -f requirements.txt ]; then pip install -r requirements.txt; fi
-        
+        pip install -r requirements-dev.txt
+
     - name: Lint with Ruff
       run: |
-        ruff check src/ tests/ --ignore E501
-        
-    - name: Run Unit Tests
+        ruff check src/ tests/ app.py
+
+    - name: Run Offline Test Suite
       env:
         PYTHONPATH: .
+        CDSS_ALLOW_LIVE_LLM: "false"
       run: |
-        pytest tests/ -v
-        
-    - name: Validate Docker Build
+        pytest tests/ -m "not network and not slow" -v
+
+    - name: Build Production Docker Image
       run: |
-        docker build -t heart-disease-app:test .
+        docker build -t heart-disease-cdss:v2 .
+
+    - name: Smoke Test Non-Root Docker Container
+      run: |
+        set -euo pipefail
+        cleanup() {
+          docker rm -f cdss-v2-smoke >/dev/null 2>&1 || true
+        }
+        trap cleanup EXIT
+
+        docker run -d --name cdss-v2-smoke -p 18501:8501 -e CDSS_ALLOW_LIVE_LLM=false heart-disease-cdss:v2
+
+        UID_OUT="$(docker exec cdss-v2-smoke id -u)"
+        echo "Container UID: ${UID_OUT}"
+        test "${UID_OUT}" -ne 0
+
+        docker exec cdss-v2-smoke python -c "import src.api.main; print('FastAPI import ok')"
+
+        for i in $(seq 1 30); do
+          if curl -fsS http://127.0.0.1:18501/_stcore/health | grep -qx "ok"; then
+            echo "Streamlit healthcheck passed on attempt ${i}"
+            exit 0
+          fi
+          sleep 2
+        done
+
+        echo "Streamlit healthcheck timed out. Container logs:"
+        docker logs cdss-v2-smoke
+        exit 1
